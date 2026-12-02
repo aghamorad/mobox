@@ -7,19 +7,40 @@ cd "$(dirname "$0")"
 HERE="$PWD"
 ROOT="$(cd .. && pwd)"
 
-SDK_CACHE="$HOME/.cache/android-sdk"
-AAPT2="$SDK_CACHE/android-14/aapt2"
-D8="$SDK_CACHE/android-14/d8"
-ZIPALIGN="$SDK_CACHE/android-14/zipalign"
-APKSIGNER="$SDK_CACHE/android-14/apksigner"
-ANDROID_JAR="$SDK_CACHE/android-34/android.jar"
+# Locate Android SDK build tools & android.jar
+if [ -x "$HOME/.cache/android-sdk/android-14/aapt2" ]; then
+    BT_DIR="$HOME/.cache/android-sdk/android-14"
+    ANDROID_JAR="$HOME/.cache/android-sdk/android-34/android.jar"
+elif [ -x "/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/build-tools/34.0.0/aapt2" ]; then
+    BT_DIR="/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/build-tools/34.0.0"
+    ANDROID_JAR="/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/platforms/android-34/android.jar"
+else
+    echo "ERROR: Android SDK build-tools (aapt2/d8/apksigner) not found." >&2
+    exit 1
+fi
+
+AAPT2="$BT_DIR/aapt2"
+D8="$BT_DIR/d8"
+ZIPALIGN="$BT_DIR/zipalign"
+APKSIGNER="$BT_DIR/apksigner"
+
+# Prefer JDK 17 so d8 never hits JDK 25+ NestHost issues
+if [ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then
+    export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+    export PATH="$JAVA_HOME/bin:$PATH"
+elif [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; then
+    export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home"
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
 
 BUILD="$HERE/.build"
 rm -rf "$BUILD"
-mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$HERE/res/drawable" "$ROOT/docs/downloads"
+mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$HERE/res/drawable" "$ROOT/docs/downloads" "$HOME/.cache/android-sdk"
 
-# 1. Copy our Paul Rand + Liquid Glass icon and generate the 320x180 Android TV Leanback banner
-cp "$ROOT/MoBoxApp/Resources/AppIcon.iconset/icon_128x128@2x.png" "$HERE/res/drawable/ic_launcher.png"
+# 1. Copy our Paul Rand + Liquid Glass icon (if iconset exists) and generate the 320x180 Android TV Leanback banner
+if [ -f "$ROOT/MoBoxApp/Resources/AppIcon.iconset/icon_128x128@2x.png" ]; then
+    cp "$ROOT/MoBoxApp/Resources/AppIcon.iconset/icon_128x128@2x.png" "$HERE/res/drawable/ic_launcher.png"
+fi
 python3 -c '
 import struct, zlib
 W, H = 320, 180
@@ -27,7 +48,6 @@ rows = []
 for y in range(H):
     row = []
     for x in range(W):
-        # Paul Rand deep charcoal background with vermilion & gold accent badge
         c = (20, 25, 38)
         if 20 <= x <= 140 and 30 <= y <= 150:
             c = (234, 74, 40)
@@ -56,12 +76,6 @@ with open("res/drawable/tv_banner.png", "wb") as f:
     --java "$BUILD/gen" \
     "$BUILD/res.zip"
 
-# Prefer JDK 17 when installed so d8 8.2.2 never hits JDK 25+ NestHost issues
-if [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; then
-    export JAVA_HOME="/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home"
-    export PATH="$JAVA_HOME/bin:$PATH"
-fi
-
 # 3. Compile Java sources (Java 11 bytecode for d8 desugaring to min-api 24)
 javac --release 11 \
     -cp "$ANDROID_JAR" \
@@ -71,6 +85,7 @@ javac --release 11 \
     "$HERE/src/com/morad/mobox/CursorView.java" \
     "$HERE/src/com/morad/mobox/KeepAwakeService.java" \
     "$HERE/src/com/morad/mobox/BootReceiver.java" \
+    "$HERE/src/com/morad/mobox/MagicMousePairer.java" \
     "$BUILD/gen/com/morad/mobox/R.java"
 
 # 4. Package classes.jar and convert to classes.dex with d8
@@ -83,7 +98,7 @@ jar cf "$BUILD/classes.jar" -C "$BUILD/classes" .
 # 6. Align and sign the APK
 "$ZIPALIGN" -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
 
-KEYSTORE="$SDK_CACHE/mobox-release.jks"
+KEYSTORE="$HOME/.cache/android-sdk/mobox-release.jks"
 if [ ! -f "$KEYSTORE" ]; then
     keytool -genkeypair \
         -keystore "$KEYSTORE" \

@@ -135,17 +135,18 @@ class Fixer:
 
         if plan.stay_awake:
             has_aerial = self.adb.is_installed("com.neilturner.aerialviews")
-            # Keep sleep_timeout=-1 and HDMI-CEC auto-off disabled; when Aerial Views is
-            # present let the 5-minute screen_off_timeout trigger the 4K DreamService screensaver
-            # while MoBox's KeepAwakeService holds PARTIAL_WAKE_LOCK so the box never enters
-            # Amlogic deep-sleep coma.
+            # Keep sleep_timeout=-1, HDMI auto-off/one-touch-play disabled (so sync
+            # SCREEN_OFF wake never turns the TV back on), location_mode=3 (needed for
+            # Android 9 Classic BT Magic Mouse discovery), and STREAM_MUSIC=15/15.
             awake_settings = [
                 ("global", "stay_on_while_plugged_in", 0 if has_aerial else 7),
                 ("global", "hdmi_control_enabled", 1),
-                ("global", "hdmi_control_one_touch_play_enabled", 1),
+                ("global", "hdmi_control_one_touch_play_enabled", 0),
                 ("global", "hdmi_control_auto_device_off_enabled", 0),
+                ("global", "hdmi_control_auto_tv_off_enabled", 0),
                 ("global", "hdmi_control_auto_wakeup_enabled", 1),
                 ("secure", "sleep_timeout", -1),
+                ("secure", "location_mode", 3),
                 ("secure", "screensaver_enabled", 1 if has_aerial else 0),
                 ("system", "screen_off_timeout", 300000 if has_aerial else 2147483647),
             ]
@@ -154,13 +155,19 @@ class Fixer:
                 ok = self.adb.put_setting(ns, key, val)
                 all_ok = all_ok and ok
                 results.append(Result(ok, f"{ns}/{key} = {val}"))
+            vol_ok = self.adb.set_media_volume(15)
+            results.append(Result(vol_ok, "HDMI media volume = 15/15 (100%)"))
             if has_aerial:
                 self.adb.enable_aerial_views_screensaver()
             if self.adb.is_installed("com.morad.mobox"):
+                self.adb.shell_ok("pm grant com.morad.mobox android.permission.ACCESS_FINE_LOCATION")
+                self.adb.shell_ok("pm grant com.morad.mobox android.permission.ACCESS_COARSE_LOCATION")
+                self.adb.shell_ok("appops set com.morad.mobox SYSTEM_ALERT_WINDOW allow")
+                self.adb.shell_ok("appops set com.morad.mobox REQUEST_INSTALL_PACKAGES allow")
                 self.adb.shell_ok("dumpsys deviceidle whitelist +com.morad.mobox")
                 self.adb.shell_ok("am start-foreground-service -n com.morad.mobox/.KeepAwakeService")
             self.report(
-                "ok     stay awake & HDMI-CEC TV-remote wake protection applied"
+                "ok     stay awake, HDMI-CEC guard & 100% HDMI audio volume applied"
                 if all_ok
                 else "note   some stay-awake / HDMI-CEC settings failed"
             )
@@ -336,7 +343,7 @@ class Fixer:
                     with urlopen(Request(url), timeout=4) as resp:
                         cfg = json.load(resp)
                     playlist = (
-                        "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/playlists/world.m3u"
+                        "https://raw.githubusercontent.com/aghamorad/mobox/main/playlists/world.m3u"
                     )
                     sources = cfg.get("iptvSourceList", {}).get("value", [])
                     idx = next((i for i, s in enumerate(sources) if s.get("url") == playlist), None)

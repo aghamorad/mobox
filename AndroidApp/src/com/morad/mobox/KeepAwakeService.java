@@ -8,69 +8,69 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.media.AudioManager;
+import android.net.wifi.WifiManager;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.util.Log;
 
-import java.io.BufferedReader;
-import java.io.FileReader;
-
 /**
- * Prevents the Mi Box 4 (Android 9 / Amlogic) from entering deep-sleep coma when
- * the TV sends HDMI-CEC <Standby>, and wakes the screen immediately when HDMI
- * Hot-Plug Detect (HPD) returns (0 -> 1) as the TV turns back on.
+ * Prevents the Mi Box 4 (Android 9 / Amlogic S905X) from dropping into hardware
+ * suspend-to-RAM when the TV sends HDMI-CEC <Standby>, and keeps internal HDMI
+ * media volume at 100% (15/15) so the TV remote has full loudness across TV Bro
+ * and all streaming apps.
+ *
+ * Root cause verified on MIBOX4 (PI.3933):
+ *   1. mDecoupleHalAutoSuspendModeFromDisplayConfig=false causes Amlogic PowerHAL
+ *      to freeze the CPU and drop Wi-Fi the moment Display Power enters OFF,
+ *      ignoring PARTIAL_WAKE_LOCK.
+ *   2. Reading /sys/class/amhdmitx/amhdmitx0/hpd_state is blocked by SELinux
+ *      (avc: denied on sysfs_amhdmitx).
+ *   3. Intercepting Intent.ACTION_SCREEN_OFF synchronously (while Android's
+ *      Broadcasts suspend blocker is held) and acquiring ACQUIRE_CAUSES_WAKEUP
+ *      cancels Amlogic hardware suspend before it can freeze the box. Paired with
+ *      hdmi_control_one_touch_play_enabled=0, this never turns the TV back on.
  */
 public class KeepAwakeService extends Service {
     private static final String TAG = "MoBoxWakeGuard";
     private static final String CHANNEL_ID = "mobox_wake_guard";
     private static final int NOTIF_ID = 1001;
-    private static final String HPD_PATH = "/sys/class/amhdmitx/amhdmitx0/hpd_state";
+    private static final String PREFS = "mobox_prefs";
+    private static final String KEY_AUTO_MAX_VOL = "auto_max_volume";
+    private static final String KEY_INTERCEPT_SLEEP = "intercept_sleep";
 
     private PowerManager powerManager;
     private PowerManager.WakeLock partialLock;
-    private Handler handler;
-    private int lastHpd = -1;
-    private boolean running = false;
+    private WifiManager.WifiLock wifiLock;
+    private long lastWakeMs = 0L;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (intent == null || intent.getAction() == null) return;
             String action = intent.getAction();
-            if ("android.intent.action.HDMI_PLUGGED".equals(action)) {
+            if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                if (isSleepInterceptEnabled()) {
+                    Log.i(TAG, "SCREEN_OFF intercepted; cancelling Amlogic deep-sleep suspend");
+                    wakeDisplay("SCREEN_OFF_INTERCEPT");
+                }
+            } else if ("android.intent.action.HDMI_PLUGGED".equals(action)) {
                 boolean plugged = intent.getBooleanExtra("state", false);
                 Log.i(TAG, "HDMI_PLUGGED state=" + plugged);
-                lastHpd = plugged ? 1 : 0;
                 if (plugged) {
                     wakeDisplay("HDMI_PLUGGED");
+                    enforceFullMediaVolume();
                 }
-            } else if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-                Log.i(TAG, "SCREEN_OFF observed; keeping CPU awake for instant TV wake");
-                lastHpd = readHpdState();
-            }
-        }
-    };
-
-    private final Runnable hpdPoll = new Runnable() {
-        @Override
-        public void run() {
-            if (!running) return;
-            try {
-                int hpd = readHpdState();
-                if (hpd == 1 && lastHpd == 0) {
-                    Log.i(TAG, "HDMI HPD 0 -> 1 detected (TV turned on)");
-                    wakeDisplay("HPD_RISING_EDGE");
+            } else if (AudioManager.ACTION_HDMI_AUDIO_PLUG.equals(action)) {
+                int state = intent.getIntExtra(AudioManager.EXTRA_AUDIO_PLUG_STATE, 0);
+                Log.i(TAG, "HDMI_AUDIO_PLUG state=" + state);
+                if (state == 1) {
+                    wakeDisplay("HDMI_AUDIO_PLUG");
+                    enforceFullMediaVolume();
                 }
-                if (hpd != -1) {
-                    lastHpd = hpd;
-                }
-            } catch (Throwable ignored) {
-            }
-            if (running && handler != null) {
-                handler.postDelayed(this, 2000L);
             }
         }
     };
@@ -79,44 +79,43 @@ public class KeepAwakeService extends Service {
     public void onCreate() {
         super.onCreate();
         powerManager = (PowerManager) getSystemService(POWER_SERVICE);
-        handler = new Handler(Looper.getMainLooper());
         startForegroundCompat();
-        acquirePartialLock();
+        acquireLocks();
+        enforceFullMediaVolume();
 
         IntentFilter filter = new IntentFilter();
-        filter.addAction("android.intent.action.HDMI_PLUGGED");
         filter.addAction(Intent.ACTION_SCREEN_OFF);
+        filter.addAction("android.intent.action.HDMI_PLUGGED");
+        filter.addAction(AudioManager.ACTION_HDMI_AUDIO_PLUG);
         if (Build.VERSION.SDK_INT >= 33) {
             registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
         } else {
             registerReceiver(receiver, filter);
         }
 
-        lastHpd = readHpdState();
-        running = true;
-        handler.postDelayed(hpdPoll, 2000L);
-        Log.i(TAG, "KeepAwakeService started; initial hpd=" + lastHpd);
+        Log.i(TAG, "KeepAwakeService v2.3 started (zero sysfs polling, sync SCREEN_OFF guard)");
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        acquirePartialLock();
+        acquireLocks();
+        if (intent != null && intent.getBooleanExtra("force_volume", false)) {
+            enforceFullMediaVolume();
+        }
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
-        running = false;
-        if (handler != null) handler.removeCallbacks(hpdPoll);
         try {
             unregisterReceiver(receiver);
         } catch (Throwable ignored) {
         }
         if (partialLock != null && partialLock.isHeld()) {
-            try {
-                partialLock.release();
-            } catch (Throwable ignored) {
-            }
+            try { partialLock.release(); } catch (Throwable ignored) {}
+        }
+        if (wifiLock != null && wifiLock.isHeld()) {
+            try { wifiLock.release(); } catch (Throwable ignored) {}
         }
         super.onDestroy();
     }
@@ -126,26 +125,52 @@ public class KeepAwakeService extends Service {
         return null;
     }
 
+    private boolean isSleepInterceptEnabled() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return sp.getBoolean(KEY_INTERCEPT_SLEEP, true);
+    }
+
+    private boolean isAutoMaxVolumeEnabled() {
+        SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        return sp.getBoolean(KEY_AUTO_MAX_VOL, true);
+    }
+
+    public void enforceFullMediaVolume() {
+        if (!isAutoMaxVolumeEnabled()) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null) return;
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (max > 0 && cur < max) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0);
+                Log.i(TAG, "Raised STREAM_MUSIC volume from " + cur + " to " + max);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "enforceFullMediaVolume failed: " + t.getMessage());
+        }
+    }
+
     private void startForegroundCompat() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
-                    "MoBox TV Auto-Wake",
+                    "MoBox TV Auto-Wake & Audio",
                     NotificationManager.IMPORTANCE_MIN
             );
             ch.setShowBadge(false);
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) nm.createNotificationChannel(ch);
             Notification n = new Notification.Builder(this, CHANNEL_ID)
-                    .setContentTitle("MoBox TV Auto-Wake")
-                    .setContentText("Ready for TV power-on")
+                    .setContentTitle("MoBox Wake & Audio Guard")
+                    .setContentText("Keeping TV wake & full HDMI audio ready")
                     .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
                     .setOngoing(true)
                     .build();
             startForeground(NOTIF_ID, n);
         } else {
             Notification n = new Notification.Builder(this)
-                    .setContentTitle("MoBox TV Auto-Wake")
+                    .setContentTitle("MoBox Wake & Audio Guard")
                     .setSmallIcon(android.R.drawable.ic_lock_idle_charging)
                     .setOngoing(true)
                     .build();
@@ -153,50 +178,53 @@ public class KeepAwakeService extends Service {
         }
     }
 
-    private void acquirePartialLock() {
-        if (powerManager == null) return;
-        if (partialLock == null) {
-            partialLock = powerManager.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "MoBox:NoDeepSleep"
-            );
-            partialLock.setReferenceCounted(false);
+    @SuppressWarnings("deprecation")
+    private void acquireLocks() {
+        if (powerManager != null) {
+            if (partialLock == null) {
+                partialLock = powerManager.newWakeLock(
+                        PowerManager.PARTIAL_WAKE_LOCK,
+                        "MoBox:NoDeepSleep"
+                );
+                partialLock.setReferenceCounted(false);
+            }
+            if (!partialLock.isHeld()) {
+                partialLock.acquire();
+            }
         }
-        if (!partialLock.isHeld()) {
-            partialLock.acquire();
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                if (wifiLock == null) {
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "MoBox:KeepWifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (!wifiLock.isHeld()) {
+                    wifiLock.acquire();
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 
     @SuppressWarnings("deprecation")
     private void wakeDisplay(String reason) {
         if (powerManager == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastWakeMs < 700L) return;
+        lastWakeMs = now;
         try {
-            if (!powerManager.isInteractive()) {
-                Log.i(TAG, "Waking display (" + reason + ")");
-                PowerManager.WakeLock wl = powerManager.newWakeLock(
-                        PowerManager.FULL_WAKE_LOCK
-                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                                | PowerManager.ON_AFTER_RELEASE,
-                        "MoBox:TvWake"
-                );
-                wl.acquire(4000L);
-            }
+            Log.i(TAG, "Waking display (" + reason + ")");
+            PowerManager.WakeLock wl = powerManager.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK
+                            | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                            | PowerManager.ON_AFTER_RELEASE,
+                    "MoBox:TvWake"
+            );
+            wl.acquire(4500L);
         } catch (Throwable t) {
             Log.w(TAG, "wakeDisplay failed: " + t.getMessage());
         }
-    }
-
-    private static int readHpdState() {
-        try (BufferedReader br = new BufferedReader(new FileReader(HPD_PATH))) {
-            String line = br.readLine();
-            if (line != null) {
-                line = line.trim();
-                if (line.startsWith("1")) return 1;
-                if (line.startsWith("0")) return 0;
-            }
-        } catch (Throwable ignored) {
-        }
-        return -1;
     }
 
     public static void ensureStarted(Context ctx) {

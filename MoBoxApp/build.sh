@@ -41,8 +41,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>           <string>MoBox</string>
     <key>CFBundleIconFile</key>              <string>AppIcon.icns</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
-    <key>CFBundleShortVersionString</key>    <string>2.1.0</string>
-    <key>CFBundleVersion</key>               <string>21</string>
+    <key>CFBundleShortVersionString</key>    <string>2.3.0</string>
+    <key>CFBundleVersion</key>               <string>23</string>
     <key>MoBoxBuildCommit</key>              <string>${COMMIT}</string>
     <key>MoBoxBuildDate</key>                <string>${BUILD_DATE}</string>
     <key>LSMinimumSystemVersion</key>        <string>13.0</string>

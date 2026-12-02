@@ -3,13 +3,13 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "mibox-fixer"
-version = "1.2.1"
-description = "Debloat, de-Google and re-app a Xiaomi Mi Box (or any Android TV box) over ADB."
+name = "mobox"
+version = "2.3.0"
+description = "MoBox — clean, reliable setup, auto-wake guard, 100% HDMI audio fix, and Apple Magic Mouse pairing for Xiaomi Mi Box / Android TV."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
-keywords = ["android-tv", "xiaomi", "mi-box", "adb", "debloat", "android"]
+keywords = ["android-tv", "xiaomi", "mi-box", "mobox", "adb", "debloat", "android"]
 classifiers = [
     "Environment :: Console",
     "Intended Audience :: End Users/Desktop",
@@ -17,20 +17,21 @@ classifiers = [
     "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Operating System :: Microsoft :: Windows",
-    "Programming Language :: Python :: 3",
     "Topic :: Home Automation",
     "Topic :: System :: Systems Administration",
 ]
 dependencies = []
 
 [project.urls]
-Homepage = "https://github.com/aghamorad/mibox-fixer"
-Issues = "https://github.com/aghamorad/mibox-fixer/issues"
+Homepage = "https://github.com/aghamorad/mobox"
+Issues = "https://github.com/aghamorad/mobox/issues"
 
 [project.scripts]
+mobox = "fixer.cli:main"
 mibox-fixer = "fixer.cli:main"
 
 [project.gui-scripts]
+mobox-gui = "fixer.gui:main"
 mibox-fixer-gui = "fixer.gui:main"
 
 [tool.setuptools]

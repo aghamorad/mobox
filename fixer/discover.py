@@ -45,9 +45,15 @@ class FirmwareReport:
     free_ram_mb: Optional[int] = None
     hdmi_cec_enabled: bool = False
     hdmi_auto_device_off: Optional[bool] = None
+    hdmi_auto_tv_off: Optional[bool] = None
+    hdmi_one_touch_play: Optional[bool] = None
+    wake_guard_running: bool = False
     sleep_timeout_ms: Optional[int] = None
     stay_awake_mode: Optional[int] = None
+    media_volume: Optional[int] = None
+    media_volume_max: int = 15
     hid_drivers: list[str] = field(default_factory=list)
+    bonded_bluetooth: list[str] = field(default_factory=list)
     matvt_active: bool = False
     aerialviews_active: bool = False
     installed_apps: dict[str, bool] = field(default_factory=dict)
@@ -57,11 +63,17 @@ class FirmwareReport:
         return any("magicmouse" in d.lower() for d in self.hid_drivers)
 
     @property
+    def audio_full_volume(self) -> bool:
+        return self.media_volume is not None and self.media_volume >= self.media_volume_max
+
+    @property
     def tv_wake_ready(self) -> bool:
         return (
             self.hdmi_cec_enabled
             and self.hdmi_auto_device_off is False
+            and self.hdmi_one_touch_play is False
             and (self.sleep_timeout_ms is not None and self.sleep_timeout_ms < 0)
+            and self.wake_guard_running
         )
 
     @property
@@ -224,6 +236,8 @@ def inspect_firmware(adb: Adb) -> FirmwareReport:
         "echo ABIS=$(getprop ro.product.cpu.abilist);"
         "echo CEC=$(settings get global hdmi_control_enabled);"
         "echo AUTOOFF=$(settings get global hdmi_control_auto_device_off_enabled);"
+        "echo AUTOTVOFF=$(settings get global hdmi_control_auto_tv_off_enabled);"
+        "echo OTP=$(settings get global hdmi_control_one_touch_play_enabled);"
         "echo SLEEP=$(settings get secure sleep_timeout);"
         "echo AWAKE=$(settings get global stay_on_while_plugged_in);"
         "echo ACC=$(settings get secure enabled_accessibility_services);"
@@ -251,10 +265,30 @@ def inspect_firmware(adb: Adb) -> FirmwareReport:
     hid_drivers = [d for d in kv.get("HID", "").split(",") if d]
     abis = [a for a in kv.get("ABIS", "").split(",") if a]
 
-    auto_off_raw = kv.get("AUTOOFF", "")
-    auto_off: Optional[bool] = None
-    if auto_off_raw in ("0", "1"):
-        auto_off = auto_off_raw == "1"
+    def _parse_bool_flag(raw_val: str) -> Optional[bool]:
+        if raw_val in ("0", "1"):
+            return raw_val == "1"
+        return None
+
+    auto_off = _parse_bool_flag(kv.get("AUTOOFF", ""))
+    auto_tv_off = _parse_bool_flag(kv.get("AUTOTVOFF", ""))
+    one_touch_play = _parse_bool_flag(kv.get("OTP", ""))
+
+    wake_guard_running = False
+    media_vol: Optional[int] = None
+    media_vol_max = 15
+    bonded_bt: list[str] = []
+    try:
+        wake_guard_running = adb.is_keep_awake_running()
+        media_vol, media_vol_max = adb.get_media_volume()
+        bt_out = adb.shell("dumpsys bluetooth_manager | grep -A 10 'Bonded devices:'", timeout=8)
+        for ln in bt_out.splitlines()[1:]:
+            s = ln.strip()
+            if not s or ":" not in s or s.startswith("mSnoop") or s.startswith("Adapter"):
+                break
+            bonded_bt.append(s)
+    except AdbError:
+        pass
 
     matvt_active = (
         kv.get("ACC_ON") == "1"
@@ -291,9 +325,15 @@ def inspect_firmware(adb: Adb) -> FirmwareReport:
         free_ram_mb=(mem_kb // 1024) if mem_kb else None,
         hdmi_cec_enabled=kv.get("CEC") == "1",
         hdmi_auto_device_off=auto_off,
+        hdmi_auto_tv_off=auto_tv_off,
+        hdmi_one_touch_play=one_touch_play,
+        wake_guard_running=wake_guard_running,
         sleep_timeout_ms=_parse_int(kv.get("SLEEP", "")),
         stay_awake_mode=_parse_int(kv.get("AWAKE", "")),
+        media_volume=media_vol,
+        media_volume_max=media_vol_max,
         hid_drivers=hid_drivers,
+        bonded_bluetooth=bonded_bt,
         matvt_active=matvt_active,
         aerialviews_active=aerialviews_active,
         installed_apps=installed,

@@ -3,6 +3,7 @@ package com.morad.mobox;
 import android.app.Activity;
 import android.app.PendingIntent;
 import android.app.UiModeManager;
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInstaller;
@@ -16,6 +17,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
@@ -71,15 +73,15 @@ import java.util.concurrent.Future;
 public class MainActivity extends Activity implements SensorEventListener {
 
     private static final String PLAYLIST_URL =
-        "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/playlists/world.m3u";
+        "https://raw.githubusercontent.com/aghamorad/mobox/main/playlists/world.m3u";
 
     private static final String[][] CORE_APPS = new String[][] {
         {
             "hume",
             "Hume Launcher (Apple TV-style Home + 4K Wallpapers)",
             "com.petrobot.hume",
-            "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/docs/downloads/HumeLauncher-MoBox.apk",
-            "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/docs/downloads/HumeLauncher-MoBox.apk"
+            "https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/HumeLauncher-MoBox.apk",
+            "https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/HumeLauncher-MoBox.apk"
         },
         {
             "mytv",
@@ -136,6 +138,10 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextView airStatusText;
     private Button airGyroBtn;
     private LinearLayout appsContainer;
+    private TextView btStatusText;
+    private LinearLayout btDevicesContainer;
+    private TextView audioStatusText;
+    private MagicMousePairer magicMousePairer;
     private volatile boolean busy = false;
     private volatile String discoveredBoxIp = "";
     private SensorManager sensorManager;
@@ -190,12 +196,69 @@ public class MainActivity extends Activity implements SensorEventListener {
         sub.setPadding(0, dp(4), 0, dp(18));
         root.addView(sub);
 
-        // 1. Primary 1-Click Setup Card
+        // 1. Apple Magic Mouse & Loud HDMI Audio Card (TOP on TV so zero scrolling needed!)
+        LinearLayout mouseAudioCard = makeCard();
+        root.addView(mouseAudioCard, cardLp());
+
+        TextView maTitle = new TextView(this);
+        maTitle.setText("1. Apple Magic Mouse & HDMI Audio");
+        maTitle.setTextColor(Color.parseColor("#F4F1EA"));
+        maTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        maTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        mouseAudioCard.addView(maTitle);
+
+        audioStatusText = new TextView(this);
+        audioStatusText.setTextColor(Color.parseColor("#5CE092"));
+        audioStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        audioStatusText.setPadding(0, dp(6), 0, dp(6));
+        mouseAudioCard.addView(audioStatusText);
+        refreshAudioStatus();
+
+        Button btnMaxVol = makeButton("Boost HDMI Audio to 100% (15/15)", "#32B868", "#FFFFFF");
+        btnMaxVol.setOnClickListener(v -> {
+            setMaxHdmiVolume();
+            refreshAudioStatus();
+        });
+        mouseAudioCard.addView(btnMaxVol, btnLp());
+
+        btStatusText = new TextView(this);
+        btStatusText.setText("Magic Mouse (AA batteries): Flip switch OFF → ON (blinking green; Mac Bluetooth OFF), then press Scan & Pair. Auto-enters PIN 0000.");
+        btStatusText.setTextColor(Color.parseColor("#A9B2C6"));
+        btStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btStatusText.setPadding(0, dp(12), 0, dp(6));
+        mouseAudioCard.addView(btStatusText);
+
+        Button btnPairMagic = makeButton("Scan & Pair Apple Magic Mouse (Auto PIN 0000)", "#E5A913", "#0D0F14");
+        btnPairMagic.setOnClickListener(v -> startMagicMouseScan());
+        mouseAudioCard.addView(btnPairMagic, btnLp());
+
+        Button btnTvBt = makeButton("Open Android TV Accessories Screen", "#1C212D", "#F4F1EA");
+        btnTvBt.setOnClickListener(v -> openTvAccessoriesScreen());
+        mouseAudioCard.addView(btnTvBt, btnLp());
+
+        btDevicesContainer = new LinearLayout(this);
+        btDevicesContainer.setOrientation(LinearLayout.VERTICAL);
+        mouseAudioCard.addView(btDevicesContainer, btnLp());
+
+        magicMousePairer = new MagicMousePairer(this, new MagicMousePairer.Listener() {
+            @Override
+            public void onStatus(String message) {
+                if (btStatusText != null) btStatusText.setText(message);
+            }
+
+            @Override
+            public void onDevicesChanged(List<BluetoothDevice> found, List<BluetoothDevice> bonded) {
+                rebuildBluetoothList(found, bonded);
+            }
+        });
+        rebuildBluetoothList(new ArrayList<>(), magicMousePairer.getBondedDevices());
+
+        // 2. Primary 1-Click Setup Card
         LinearLayout heroCard = makeCard();
         root.addView(heroCard, cardLp());
 
         statusTitle = new TextView(this);
-        statusTitle.setText("1. Set Up Everything in One Click");
+        statusTitle.setText("2. Set Up Everything in One Click");
         statusTitle.setTextColor(Color.parseColor("#F4F1EA"));
         statusTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         statusTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -220,12 +283,12 @@ public class MainActivity extends Activity implements SensorEventListener {
         pbLp.topMargin = dp(12);
         heroCard.addView(progressBar, pbLp);
 
-        // 2. Quick TV Settings Card
+        // 3. Quick TV Settings Card
         LinearLayout tvCard = makeCard();
         root.addView(tvCard, cardLp());
 
         TextView tvTitle = new TextView(this);
-        tvTitle.setText("2. Quick TV Controls & Pairing");
+        tvTitle.setText("3. Quick TV Controls");
         tvTitle.setTextColor(Color.parseColor("#F4F1EA"));
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tvTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -247,10 +310,6 @@ public class MainActivity extends Activity implements SensorEventListener {
         Button btnAccessibility = makeButton("Turn On MATVT Remote Mouse & Scroll Helper", "#1C212D", "#F4F1EA");
         btnAccessibility.setOnClickListener(v -> openSystemScreen(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         tvCard.addView(btnAccessibility, btnLp());
-
-        Button btnBt = makeButton("Open Bluetooth Pairing (Turn Mac Bluetooth OFF First!)", "#1C212D", "#F4F1EA");
-        btnBt.setOnClickListener(v -> openSystemScreen(Settings.ACTION_BLUETOOTH_SETTINGS));
-        tvCard.addView(btnBt, btnLp());
 
         // 2B. Air Mouse & Trackpad (Phone -> Mi Box over Wi-Fi)
         if (!isTvDevice()) {
@@ -406,7 +465,7 @@ public class MainActivity extends Activity implements SensorEventListener {
 
         // Footer
         TextView footer = new TextView(this);
-        footer.setText("Made by Morad  •  MoBox v2.1.1 (Native Android TV + Phone)");
+        footer.setText("Made by Morad  •  MoBox v2.3.0 (Native Android TV + Phone)");
         footer.setTextColor(Color.parseColor("#5E677A"));
         footer.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         footer.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -414,7 +473,113 @@ public class MainActivity extends Activity implements SensorEventListener {
         root.addView(footer);
 
         setContentView(scroll);
-        heroButton.requestFocus();
+        btnPairMagic.requestFocus();
+
+        Intent launchIntent = getIntent();
+        if (launchIntent != null && ("com.morad.mobox.ACTION_PAIR_MAGIC_MOUSE".equals(launchIntent.getAction())
+                || launchIntent.getBooleanExtra("pair_magic_mouse", false))) {
+            mainHandler.postDelayed(this::startMagicMouseScan, 350L);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && ("com.morad.mobox.ACTION_PAIR_MAGIC_MOUSE".equals(intent.getAction())
+                || intent.getBooleanExtra("pair_magic_mouse", false))) {
+            startMagicMouseScan();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (magicMousePairer != null) {
+            magicMousePairer.stop();
+        }
+        super.onDestroy();
+    }
+
+    private void refreshAudioStatus() {
+        if (audioStatusText == null) return;
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                audioStatusText.setText("HDMI Media Volume: " + cur + " / " + max
+                        + (cur >= max ? " (100% — Full loudness)" : " (Low — tap below to raise to 100%)"));
+                audioStatusText.setTextColor(Color.parseColor(cur >= max ? "#5CE092" : "#E5A913"));
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void setMaxHdmiVolume() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void startMagicMouseScan() {
+        if (magicMousePairer != null) {
+            magicMousePairer.startScan(true);
+        }
+    }
+
+    private void openTvAccessoriesScreen() {
+        try {
+            Intent i = new Intent("com.google.android.intent.action.CONNECT_INPUT");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {}
+        try {
+            Intent i = new Intent();
+            i.setClassName("com.android.tv.settings", "com.android.tv.settings.accessories.AddAccessoryActivity");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            return;
+        } catch (Exception ignored) {}
+        openSystemScreen(Settings.ACTION_BLUETOOTH_SETTINGS);
+    }
+
+    private void rebuildBluetoothList(List<BluetoothDevice> found, List<BluetoothDevice> bonded) {
+        if (btDevicesContainer == null) return;
+        btDevicesContainer.removeAllViews();
+        List<BluetoothDevice> named = new ArrayList<>();
+        for (BluetoothDevice dev : found) {
+            String rawName = null;
+            try { rawName = dev.getName(); } catch (Throwable ignored) {}
+            if (rawName != null && !rawName.trim().isEmpty()) {
+                if (MagicMousePairer.isLikelyMagicMouse(dev)) {
+                    named.add(0, dev);
+                } else {
+                    named.add(dev);
+                }
+            }
+        }
+        for (final BluetoothDevice dev : named) {
+            String name = MagicMousePairer.safeName(dev);
+            boolean isMagic = MagicMousePairer.isLikelyMagicMouse(dev);
+            String label = (isMagic ? "[Pair Magic Mouse]  " : "[Pair]  ") + name + " (" + dev.getAddress() + ")";
+            Button b = makeButton(label, isMagic ? "#32B868" : "#1C212D", "#FFFFFF");
+            b.setOnClickListener(v -> {
+                if (magicMousePairer != null) magicMousePairer.pairDevice(dev);
+            });
+            btDevicesContainer.addView(b, btnLp());
+        }
+        for (final BluetoothDevice dev : bonded) {
+            String name = MagicMousePairer.safeName(dev);
+            Button b = makeButton("[Paired — Tap to Connect]  " + name + " (" + dev.getAddress() + ")", "#151922", "#5CE092");
+            b.setOnClickListener(v -> {
+                if (magicMousePairer != null) magicMousePairer.connectHidProfile(dev);
+            });
+            btDevicesContainer.addView(b, btnLp());
+        }
     }
 
     @Override

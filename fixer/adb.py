@@ -295,8 +295,50 @@ class Adb:
         return ok1 and ok2
 
     def open_bluetooth_settings(self) -> bool:
-        """Open Android TV Bluetooth / Accessories pairing screen on the TV."""
-        return self.shell_ok("am start -a android.settings.BLUETOOTH_SETTINGS")
+        """Launch MoBox's built-in Magic Mouse Classic BT pairer (auto PIN 0000),
+        falling back to Android TV's real AddAccessoryActivity (CONNECT_INPUT)."""
+        if self.is_installed("com.morad.mobox"):
+            self.put_setting("secure", "location_mode", 3)
+            self.shell_ok("pm grant com.morad.mobox android.permission.ACCESS_FINE_LOCATION")
+            self.shell_ok("pm grant com.morad.mobox android.permission.ACCESS_COARSE_LOCATION")
+            if self.shell_ok(
+                "am start -a com.morad.mobox.ACTION_PAIR_MAGIC_MOUSE "
+                "-n com.morad.mobox/.MainActivity --activity-clear-top"
+            ):
+                return True
+        return self.open_tv_accessories()
+
+    def open_tv_accessories(self) -> bool:
+        """Open Android TV's real Add Accessory screen (CONNECT_INPUT)."""
+        if self.shell_ok("am start -a com.google.android.intent.action.CONNECT_INPUT"):
+            return True
+        return self.shell_ok(
+            "am start -n com.android.tv.settings/.accessories.AddAccessoryActivity"
+        )
+
+    def get_media_volume(self) -> tuple[Optional[int], int]:
+        """Read Android STREAM_MUSIC (stream 3) current and max volume."""
+        out = self.shell("media volume --stream 3 --get 2>&1", timeout=10)
+        m = re.search(r"volume is (\d+) in range \[0\.\.(\d+)\]", out)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+        raw = self.get_setting("system", "volume_music_hdmi")
+        if raw.isdigit():
+            return int(raw), 15
+        return None, 15
+
+    def set_media_volume(self, level: int = 15) -> bool:
+        """Set Android STREAM_MUSIC (stream 3) volume (0..15)."""
+        clamped = max(0, min(15, int(level)))
+        ok = self.shell_ok(f"media volume --stream 3 --set {clamped}", timeout=10)
+        self.put_setting("system", "volume_music_hdmi", clamped)
+        self.put_setting("system", "volume_music", clamped)
+        return ok
+
+    def is_keep_awake_running(self) -> bool:
+        """True only when MoBox's foreground KeepAwakeService is actually alive."""
+        out = self.shell("dumpsys activity services com.morad.mobox", timeout=10)
+        return "KeepAwakeService" in out and "isForeground=true" in out
 
     def enable_aerial_views_screensaver(self) -> bool:
         """Register Aerial Views as the DreamService (launched manually or via MoBox)."""

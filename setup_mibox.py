@@ -12,7 +12,7 @@ from fixer.adb import Adb, AdbError
 from fixer.catalog import APPS_BY_KEY
 from fixer.downloader import fetch_apk
 
-PLAYLIST = "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/playlists/world.m3u"
+PLAYLIST = "https://raw.githubusercontent.com/aghamorad/mobox/main/playlists/world.m3u"
 SOURCE = {"name": "Top Picks + Worldwide", "url": PLAYLIST, "sourceType": 0,
           "mac": None, "userName": None, "password": None, "format": None,
           "transformJs": None, "httpUserAgent": None, "httpProxy": None}

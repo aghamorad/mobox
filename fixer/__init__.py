@@ -1,4 +1,4 @@
-"""MoBox (Mi Box Fixer) - simple & advanced Xiaomi Mi Box setup over ADB."""
+"""MoBox — clean, reliable Xiaomi Mi Box & Android TV setup over ADB."""
 
-__version__ = "2.1.0"
+__version__ = "2.3.0"
 __all__ = ["__version__"]

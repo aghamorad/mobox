@@ -200,9 +200,16 @@ class MoBoxWebState:
                 "free_ram_mb": fw.free_ram_mb,
                 "hdmi_cec_enabled": fw.hdmi_cec_enabled,
                 "hdmi_auto_device_off": fw.hdmi_auto_device_off,
+                "hdmi_auto_tv_off": fw.hdmi_auto_tv_off,
+                "hdmi_one_touch_play": fw.hdmi_one_touch_play,
+                "wake_guard_running": fw.wake_guard_running,
                 "sleep_timeout_ms": fw.sleep_timeout_ms,
                 "tv_wake_ready": fw.tv_wake_ready,
+                "media_volume": fw.media_volume,
+                "media_volume_max": fw.media_volume_max,
+                "audio_full_volume": fw.audio_full_volume,
                 "hid_drivers": fw.hid_drivers,
+                "bonded_bluetooth": fw.bonded_bluetooth,
                 "has_magicmouse_driver": fw.has_magicmouse_driver,
                 "matvt_active": fw.matvt_active,
                 "aerialviews_active": fw.aerialviews_active,
@@ -396,8 +403,22 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
 
             if kind == "bluetooth":
                 ok = adb.open_bluetooth_settings()
-                STATE.log("Opened Bluetooth pairing on TV.")
-                self._send_json({"ok": ok, "message": "Bluetooth pairing opened on your TV screen."})
+                STATE.log("Started Apple Magic Mouse Classic Bluetooth scan (auto PIN 0000) on TV.")
+                self._send_json({"ok": ok, "message": "Magic Mouse scanner opened on your TV (auto PIN 0000). Make sure the mouse green light is blinking!"})
+                return
+
+            if kind == "tv_accessories":
+                ok = adb.open_tv_accessories()
+                STATE.log("Opened Android TV Accessories screen on TV.")
+                self._send_json({"ok": ok, "message": "Android TV Accessories screen opened on your TV."})
+                return
+
+            if kind in ("max_volume", "set_volume"):
+                level = 15 if kind == "max_volume" else int(body.get("level", 15))
+                ok = adb.set_media_volume(level)
+                STATE.fw = inspect_firmware(adb)
+                STATE.log(f"Set Mi Box HDMI media volume to {level}/15.")
+                self._send_json({"ok": ok, "message": f"Mi Box HDMI audio volume set to {level}/15!"})
                 return
 
             if kind == "tv_wake_fix":

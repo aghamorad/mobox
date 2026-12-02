@@ -16,9 +16,16 @@ struct FirmwareInfo: Codable, Equatable {
     var free_ram_mb: Int?
     var hdmi_cec_enabled: Bool = false
     var hdmi_auto_device_off: Bool?
+    var hdmi_auto_tv_off: Bool?
+    var hdmi_one_touch_play: Bool?
+    var wake_guard_running: Bool = false
     var sleep_timeout_ms: Int?
     var tv_wake_ready: Bool = false
+    var media_volume: Int?
+    var media_volume_max: Int = 15
+    var audio_full_volume: Bool = false
     var hid_drivers: [String] = []
+    var bonded_bluetooth: [String] = []
     var has_magicmouse_driver: Bool = false
     var matvt_active: Bool = false
     var aerialviews_active: Bool = false
@@ -94,7 +101,7 @@ final class AppModel: ObservableObject {
     private var pollTask: Task<Void, Never>?
 
     var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.0"
     }
 
     var buildCommit: String {
@@ -296,7 +303,7 @@ final class AppModel: ObservableObject {
 
     func checkForUpdate() async {
         update = .checking
-        guard let url = URL(string: "https://api.github.com/repos/aghamorad/mibox-fixer/commits/main") else {
+        guard let url = URL(string: "https://api.github.com/repos/aghamorad/mobox/commits/main") else {
             update = .failed("Bad URL")
             return
         }
@@ -327,7 +334,7 @@ final class AppModel: ObservableObject {
         guard case .available = update else { return }
         update = .updating
         notice = "Downloading the latest MoBox update…"
-        let zipURL = URL(string: "https://raw.githubusercontent.com/aghamorad/mibox-fixer/main/docs/downloads/MoBox-Mac-universal.zip")!
+        let zipURL = URL(string: "https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/MoBox-Mac-universal.zip")!
         do {
             let (tmpZip, _) = try await URLSession.shared.download(from: zipURL)
             let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("mobox-update-\(UUID().uuidString)")

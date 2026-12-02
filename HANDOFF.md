@@ -1,4 +1,23 @@
-# Handoff — Mi Box Fixer (MoBox)
+# Handoff — MoBox (`aghamorad/mobox`, formerly `mibox-fixer`)
+
+## 2026-12-02 MoBox 2.3.0 — Real Hardware Fixes for Amlogic Deep-Sleep Coma, Low HDMI Audio (5/15 → 15/15), Standalone AA-Battery Apple Magic Mouse Pairer & GitHub Rename — completed
+Diagnosed and fixed all four user-reported failures live against Morad's Mi Box 4 (`MIBOX4`, Android 9 / SDK 28, `PI.3933`, `192.168.0.117:5555`):
+- **GitHub Renamed (`aghamorad/mibox-fixer` → `aghamorad/mobox`)**: Renamed repository via `gh repo rename mobox` (GitHub auto-redirects all old `mibox-fixer` links); updated `fixer/updater.py`, `fixer/catalog.py`, `fixer/tasks.py`, `MoBoxApp/Sources/Model.swift`, `AndroidApp/src/com/morad/mobox/MainActivity.java`, `setup_mibox.py`, `pyproject.toml`, `docs/index.html`, and `README.md`.
+- **Deep-Sleep Coma Root Cause & Sync `SCREEN_OFF` Guard (`KeepAwakeService.java` v2.3.0 + `PointerService.java`)**:
+  - Live `logcat` proved v2.2's `readHpdState()` failed every 2 seconds with SELinux `avc: denied` on `sysfs_amhdmitx`.
+  - Live `KEYCODE_SLEEP` repro proved Xiaomi's Amlogic PowerHAL (`mDecoupleHalAutoSuspendModeFromDisplayConfig=false`) ignores `PARTIAL_WAKE_LOCK`, drops Wi-Fi (`100%` packet loss), and freezes the SoC into suspend-to-RAM the instant `Display Power` turns `OFF`.
+  - Rewrote `KeepAwakeService` to remove all sysfs polling, hold `PARTIAL_WAKE_LOCK` + `WIFI_MODE_FULL_HIGH_PERF`, and **synchronously intercept `Intent.ACTION_SCREEN_OFF`** (while Android's `Broadcasts` suspend blocker is held) to acquire `FULL_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP`, paired with `hdmi_control_one_touch_play_enabled=0`, `hdmi_control_auto_tv_off_enabled=0`, and `hdmi_control_auto_device_off_enabled=0`. Added double-redundant `KeepAwakeService.ensureStarted(this)` inside `PointerService.onServiceConnected()`.
+  - Live verified against `KEYCODE_SLEEP` on `192.168.0.117:5555`: intercepted in `1ms`, stayed `mWakefulness=Awake` / `Display Power: state=ON` / Wi-Fi alive, `0` SELinux denials, and `0` outgoing `<Image View On>` CEC messages in `dumpsys hdmi_control`.
+  - **Manual check remaining for Morad**: Turn the Samsung TV OFF for 30+ seconds and back ON with the Samsung remote to confirm live end-to-end TV power cycling.
+- **Quiet Audio in TV Bro Fixed (`STREAM_MUSIC` `5/15` → `15/15`)**:
+  - Live `media volume --stream 3 --get` revealed Mi Box HDMI media volume was stuck at `5/15` (33%) because the Samsung TV remote only controls TV speakers.
+  - Raised to `15/15` (verified persisted across reboot), added automatic `15/15` enforcement on boot/HDMI audio plug inside `KeepAwakeService`, added `get_media_volume` / `set_media_volume` in `fixer/adb.py`, and surfaced live HDMI Audio controls in `MoBox.apk`, `MoBox.app`, and `fixer/web.py`.
+- **Standalone AA-Battery Apple Magic Mouse 1 (A1296) Pairing (`MagicMousePairer.java` + fixed Android TV Accessories intent)**:
+  - Verified `/proc/config.gz` on `MIBOX4` includes `CONFIG_BT_HIDP=y` and `CONFIG_HID_GENERIC=y` (native pointer + left-click + right-click for Magic Mouse 1; no `hid-magicmouse` touch-scroll in kernel 4.9).
+  - Found why pairing previously failed: `android.settings.BLUETOOTH_SETTINGS` returns `No activity found` on Android TV 9, and `location_mode=null` blocked Classic BT discovery.
+  - Built `MagicMousePairer.java` right at Card #1 of `MoBox.apk` (accessible directly on TV with Samsung remote — zero Mac or AI required) with `ACTION_STATE_CHANGED` handling, Classic BT discovery, named-device filtering, automatic `0000` PIN submission on `ACTION_PAIRING_REQUEST`, and `HID_HOST` profile connect; fixed fallback intent to `com.google.android.intent.action.CONNECT_INPUT` (`AddAccessoryActivity`). Verified live `startDiscovery() -> true` discovering nearby BT devices on `MIBOX4`.
+  - Upgraded `MoBox.app` Mac-to-TV Trackpad (`MacTrackpadBridge` `NSViewRepresentable`) to capture real mouse hover, left/right click, and Apple Magic Mouse glass scroll (`scrollWheel`).
+- **Harness Engineering & Verification**: Added `AGENTS.md`, `docs/failures/001–003`, `script/check_harness.py` (`16/16` PASS), `44/44` unit tests PASS, compiled signed `MoBox.apk` v2.3.0 (`69K`) and universal `/Applications/MoBox.app` v2.3.0 (`arm64` + `x86_64`), verified live `inspect_firmware` assertions on `192.168.0.117:5555`.
 
 ## 2026-11-26 MoBox 2.2.0 — Deep-Sleep Coma Fix (`KeepAwakeService`), 4K Hume Wallpaper, Curated HTTPS IPTV (CNN/BBC/Iran/Movies), Beam Permanently Removed — completed
 Fixed all five user-reported bugs on Morad's live Mi Box 4 (`MIBOX4`, Android 9 / SDK 28, `armeabi-v7a`, `192.168.0.117:5555`) and across the MoBox codebase (`aghamorad/mibox-fixer` `b073788`):

@@ -1,4 +1,4 @@
-"""Commit-based self-updater for MoBox (checks aghamorad/mibox-fixer main)."""
+"""Commit-based self-updater for MoBox (checks aghamorad/mobox main)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 REPO_OWNER = "aghamorad"
-REPO_NAME = "mibox-fixer"
+REPO_NAME = "mobox"
 REPO_BRANCH = "main"
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

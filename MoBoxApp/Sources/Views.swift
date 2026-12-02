@@ -227,7 +227,7 @@ struct HomeView: View {
     private var fw: FirmwareInfo? { model.status.firmware }
     private var allReady: Bool {
         guard let fw else { return false }
-        return fw.tv_wake_ready && fw.matvt_active && fw.aerialviews_active
+        return fw.tv_wake_ready && fw.audio_full_volume && fw.matvt_active && fw.aerialviews_active
     }
 
     var body: some View {
@@ -331,21 +331,21 @@ struct HomeView: View {
 
             Divider()
 
-            HStack(spacing: 26) {
+            HStack(spacing: 22) {
                 miniStat(
                     label: "Box",
                     value: model.status.connected ? (fw?.model ?? "Connected") : "Not found",
                     ok: model.status.connected
                 )
                 miniStat(
-                    label: "TV remote wake",
-                    value: fw?.tv_wake_ready == true ? "Protected" : "Needs fix",
+                    label: "Auto-Wake Guard",
+                    value: fw?.tv_wake_ready == true ? "Active" : "Needs fix",
                     ok: fw?.tv_wake_ready == true
                 )
                 miniStat(
-                    label: "Mouse helper",
-                    value: fw?.matvt_active == true ? "Active" : "Off",
-                    ok: fw?.matvt_active == true
+                    label: "HDMI Audio",
+                    value: fw?.media_volume != nil ? "\(fw!.media_volume!)/\(fw!.media_volume_max)" : "—",
+                    ok: fw?.audio_full_volume == true
                 )
                 miniStat(
                     label: "4K slideshow",
@@ -416,13 +416,16 @@ struct HomeView: View {
 
     private var quickActionsRow: some View {
         HStack(spacing: 12) {
+            quickButton(title: "Pair Magic Mouse", icon: "magicmouse") {
+                Task { await model.performAction("bluetooth") }
+            }
+            quickButton(title: "Audio 100% (15/15)", icon: "speaker.wave.3.fill") {
+                Task { await model.performAction("max_volume") }
+            }
             quickButton(title: "Start 4K Slideshow", icon: "photo.on.rectangle.angled") {
                 Task { await model.performAction("slideshow") }
             }
-            quickButton(title: "Pair Apple Magic Mouse", icon: "magicmouse") {
-                Task { await model.performAction("bluetooth") }
-            }
-            quickButton(title: "Open TV Remote", icon: "av.remote") {
+            quickButton(title: "TV Remote", icon: "av.remote") {
                 section = .remote
             }
         }
@@ -445,10 +448,10 @@ struct HomeView: View {
         Card {
             VStack(alignment: .leading, spacing: 10) {
                 Text("What is active").font(.headline)
-                InfoRow(label: "TV-remote wake fix", value: fw.tv_wake_ready ? "On (never deep-sleeps)" : "Not applied")
-                InfoRow(label: "MATVT mouse & scroll", value: fw.matvt_active ? "On" : "Off")
+                InfoRow(label: "Auto-Wake Guard", value: fw.tv_wake_ready ? "Running (sync SCREEN_OFF guard)" : "Needs one-click fix")
+                InfoRow(label: "HDMI Audio Volume", value: fw.media_volume != nil ? "\(fw.media_volume!)/\(fw.media_volume_max)" + (fw.audio_full_volume ? " (Full)" : " (Low)") : "—")
+                InfoRow(label: "Paired Bluetooth", value: fw.bonded_bluetooth.isEmpty ? "None" : fw.bonded_bluetooth.joined(separator: ", "))
                 InfoRow(label: "4K Space & Nature", value: fw.aerialviews_active ? "On (5 min idle)" : "Off")
-                InfoRow(label: "Magic Mouse kernel", value: fw.has_magicmouse_driver ? "Full touch" : "Pointer + click")
                 InfoRow(label: "Phone web control", value: model.phoneWebURL)
             }
         }
@@ -517,33 +520,24 @@ struct RemoteView: View {
                             Image(systemName: "cursorarrow.motionlines")
                                 .font(.title2)
                                 .foregroundStyle(.secondary)
-                            Text("Drag here to move the gold pointer on your TV • Click to tap")
+                            Text("Move mouse or Magic Mouse here • Scroll glass to scroll TV • Left-click = OK • Right-click = Back")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 12)
                         }
+                        MacTrackpadBridge(
+                            onMove: { dx, dy in
+                                model.sendPointerUDP(String(format: "M %.1f %.1f", dx, dy))
+                            },
+                            onClick: { model.sendPointerUDP("C") },
+                            onRightClick: { model.sendPointerUDP("R") },
+                            onScroll: { dy in
+                                model.sendPointerUDP(String(format: "S %.1f", dy))
+                            }
+                        )
                     }
-                    .frame(height: 170)
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                if let prev = lastDrag {
-                                    let dx = (value.location.x - prev.x) * 2.4
-                                    let dy = (value.location.y - prev.y) * 2.4
-                                    if abs(dx) > 0.5 || abs(dy) > 0.5 {
-                                        model.sendPointerUDP(String(format: "M %.1f %.1f", dx, dy))
-                                    }
-                                }
-                                lastDrag = value.location
-                            }
-                            .onEnded { value in
-                                let dist = hypot(value.translation.width, value.translation.height)
-                                lastDrag = nil
-                                if dist < 4 {
-                                    model.sendPointerUDP("C")
-                                }
-                            }
-                    )
+                    .frame(height: 175)
 
                     HStack(spacing: 10) {
                         Button("Click Pointer (OK)") { model.sendPointerUDP("C") }
@@ -849,12 +843,14 @@ struct HealthView: View {
 
                 Card {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("HDMI-CEC & Apple Magic Mouse").font(.headline)
+                        Text("HDMI-CEC, Audio & Apple Magic Mouse").font(.headline)
                         InfoRow(label: "HDMI-CEC (Anynet+)", value: fw.hdmi_cec_enabled ? "Enabled" : "Disabled")
-                        InfoRow(label: "TV-triggered deep sleep", value: fw.hdmi_auto_device_off == false ? "Off (safe — box stays wakeable)" : "On (causes deep-sleep coma)")
+                        InfoRow(label: "KeepAwakeService guard", value: fw.wake_guard_running ? "Running (foreground)" : "Not running")
+                        InfoRow(label: "One-Touch Play (wakes TV)", value: fw.hdmi_one_touch_play == false ? "Off (safe — won't wake TV)" : "On")
+                        InfoRow(label: "HDMI Media Volume", value: fw.media_volume != nil ? "\(fw.media_volume!) / \(fw.media_volume_max)" : "Unknown")
+                        InfoRow(label: "Bonded Bluetooth", value: fw.bonded_bluetooth.isEmpty ? "None" : fw.bonded_bluetooth.joined(separator: ", "))
                         InfoRow(label: "Kernel HID drivers", value: fw.hid_drivers.joined(separator: ", "))
-                        InfoRow(label: "Apple Magic Mouse driver", value: fw.has_magicmouse_driver ? "hid-magicmouse present" : "Not in kernel 4.9 (pointer + click work; MATVT handles scroll)")
-                        InfoRow(label: "MATVT accessibility", value: fw.matvt_active ? "Active" : "Inactive")
+                        InfoRow(label: "Apple Magic Mouse 1 (AA)", value: fw.has_magicmouse_driver ? "Full touch driver" : "Pointer + click via hid-generic (pair via MoBox auto PIN 0000)")
                         InfoRow(label: "Aerial Views screensaver", value: fw.aerialviews_active ? "Active (5-minute timeout)" : "Inactive")
                     }
                 }
@@ -1197,6 +1193,92 @@ struct StepCard<Content: View>: View {
                     content
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+struct MacTrackpadBridge: NSViewRepresentable {
+    var onMove: (CGFloat, CGFloat) -> Void
+    var onClick: () -> Void
+    var onRightClick: () -> Void
+    var onScroll: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> TrackpadNSView {
+        let v = TrackpadNSView()
+        v.onMove = onMove
+        v.onClick = onClick
+        v.onRightClick = onRightClick
+        v.onScroll = onScroll
+        return v
+    }
+
+    func updateNSView(_ nsView: TrackpadNSView, context: Context) {
+        nsView.onMove = onMove
+        nsView.onClick = onClick
+        nsView.onRightClick = onRightClick
+        nsView.onScroll = onScroll
+    }
+
+    final class TrackpadNSView: NSView {
+        var onMove: ((CGFloat, CGFloat) -> Void)?
+        var onClick: (() -> Void)?
+        var onRightClick: (() -> Void)?
+        var onScroll: ((CGFloat) -> Void)?
+        private var tracking: NSTrackingArea?
+        private var lastPt: NSPoint?
+
+        override var acceptsFirstResponder: Bool { true }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let t = tracking { removeTrackingArea(t) }
+            let t = NSTrackingArea(
+                rect: bounds,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+            addTrackingArea(t)
+            tracking = t
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            lastPt = nil
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            forwardDelta(event)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            forwardDelta(event)
+        }
+
+        private func forwardDelta(_ event: NSEvent) {
+            let pt = convert(event.locationInWindow, from: nil)
+            if let prev = lastPt {
+                let dx = (pt.x - prev.x) * 2.6
+                let dy = -(pt.y - prev.y) * 2.6
+                if abs(dx) > 0.4 || abs(dy) > 0.4 {
+                    onMove?(dx, dy)
+                }
+            }
+            lastPt = pt
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            onClick?()
+        }
+
+        override func rightMouseUp(with event: NSEvent) {
+            onRightClick?()
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.8 : event.scrollingDeltaY * 6.0
+            if abs(dy) > 0.5 {
+                onScroll?(-dy)
             }
         }
     }
