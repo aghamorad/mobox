@@ -161,8 +161,6 @@ https://ncdn.telewebion.ir/mostanad/live/playlist.m3u8
 https://ncdn.telewebion.ir/namayesh/live/playlist.m3u8
 #EXTINF:-1 tvg-name="IRIB Ofogh" group-title="Iran & Persian",IRIB Ofogh
 https://ncdn.telewebion.ir/ofogh/live/playlist.m3u8
-#EXTINF:-1 tvg-name="IRIB Varzesh" group-title="Iran & Persian",IRIB Varzesh
-https://ncdn.telewebion.ir/varzesh/live/playlist.m3u8
 #EXTINF:-1 tvg-name="IRIB Pooya & Nahal" group-title="Iran & Persian",IRIB Pooya & Nahal
 https://ncdn.telewebion.ir/pooya/live/playlist.m3u8
 #EXTINF:-1 tvg-name="IRIB Salamat Ⓢ" group-title="Iran & Persian",IRIB Salamat Ⓢ
