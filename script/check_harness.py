@@ -66,6 +66,11 @@ def main() -> int:
     check((ROOT / "docs" / "downloads" / "MoBox.apk").is_file(), "docs/downloads/MoBox.apk exists")
     views_txt = (ROOT / "MoBoxApp" / "Sources" / "Views.swift").read_text()
     check("Made by Morad" in views_txt, "MoBox.app includes 'Made by Morad'")
+    check("parseExpectedSha256" in model_txt and "apply-update.sh" in model_txt,
+          "MoBox.app has SHA-256 + detached atomic swap self-updater")
+    main_act_txt = (ROOT / "AndroidApp" / "src" / "com" / "morad" / "mobox" / "MainActivity.java").read_text()
+    check("checkSelfUpdateAsync" in main_act_txt and "installSelfUpdateAsync" in main_act_txt,
+          "MoBox.apk has native in-app self-updater")
 
     print(f"\nHarness check: {len(ERRORS)} failure(s).")
     return 1 if ERRORS else 0

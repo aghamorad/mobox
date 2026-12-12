@@ -38,6 +38,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @State private var selection: SidebarSection? = .home
+    @State private var showUpdateAlert = false
+    @State private var promptedVersion = ""
 
     var visibleSections: [SidebarSection] {
         if model.uiMode == "simple" {
@@ -138,6 +140,30 @@ struct RootView: View {
             }
         }
         .animation(.easeInOut(duration: 0.18), value: model.notice)
+        .task {
+            await model.checkForUpdate()
+        }
+        .onChange(of: model.update) { newState in
+            if case .available(let version, _, _, _, _) = newState, promptedVersion != version {
+                promptedVersion = version
+                showUpdateAlert = true
+            }
+        }
+        .alert("A New MoBox Update is Ready", isPresented: $showUpdateAlert) {
+            Button("Update & Install") {
+                showUpdateAlert = false
+                Task { await model.installUpdate() }
+            }
+            Button("Later", role: .cancel) {
+                showUpdateAlert = false
+            }
+        } message: {
+            if case .available(let version, _, _, _, _) = model.update {
+                Text("MoBox v\(version) is ready (you are on v\(model.appVersion)). Press Update & Install to download, verify, and reopen automatically — no GitHub needed.")
+            } else {
+                Text("A newer version of MoBox is ready to install automatically.")
+            }
+        }
     }
 
     private struct SidebarRow: View {
@@ -197,11 +223,11 @@ struct RootView: View {
         case .upToDate:
             Text("Up to date")
                 .font(.caption2).foregroundStyle(.secondary)
-        case .available:
+        case .available(let version, _, _, _, _):
             Button {
                 Task { await model.installUpdate() }
             } label: {
-                Label("New update ready — Click to update", systemImage: "arrow.down.circle.fill")
+                Label("Update to v\(version) & Install", systemImage: "arrow.down.circle.fill")
                     .font(.caption2.weight(.semibold))
             }
             .buttonStyle(.plain)

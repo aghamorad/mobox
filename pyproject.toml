@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mobox"
-version = "2.3.0"
+version = "2.3.1"
 description = "MoBox — clean, reliable setup, auto-wake guard, 100% HDMI audio fix, and Apple Magic Mouse pairing for Xiaomi Mi Box / Android TV."
 readme = "README.md"
 requires-python = ">=3.9"
