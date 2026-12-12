@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import AppKit
+import CryptoKit
 
 struct FirmwareInfo: Codable, Equatable {
     var model: String = "Mi Box"
@@ -81,7 +82,7 @@ enum UpdateState: Equatable {
     case idle
     case checking
     case upToDate
-    case available(summary: String)
+    case available(version: String, summary: String, downloadURL: URL, assetName: String, checksumsURL: URL?)
     case updating
     case failed(String)
 }
@@ -301,76 +302,217 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private static func isNewerVersion(_ remote: String, than local: String) -> Bool {
+        func parts(_ s: String) -> [Int] {
+            s.trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                .split(separator: ".")
+                .map { Int($0.prefix(while: \.isNumber)) ?? 0 }
+        }
+        let a = parts(remote)
+        let b = parts(local)
+        for i in 0..<max(a.count, b.count) {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av != bv { return av > bv }
+        }
+        return false
+    }
+
+    private static func parseExpectedSha256(_ text: String, assetName: String) -> String? {
+        for raw in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n") {
+            let parts = raw.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count >= 2 else { continue }
+            let hash = String(parts[0]).lowercased()
+            let file = String(parts.last!).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+            let base = URL(fileURLWithPath: file).lastPathComponent
+            if (file.caseInsensitiveCompare(assetName) == .orderedSame || base.caseInsensitiveCompare(assetName) == .orderedSame),
+               hash.count == 64 {
+                return hash
+            }
+        }
+        return nil
+    }
+
+    private static func sha256Hex(of url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while autoreleasepool(invoking: {
+            let chunk = handle.readData(ofLength: 1024 * 1024)
+            if chunk.isEmpty { return false }
+            hasher.update(data: chunk)
+            return true
+        }) {}
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func shellQuote(_ path: String) -> String {
+        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     func checkForUpdate() async {
+        if case .checking = update { return }
+        if case .updating = update { return }
         update = .checking
-        guard let url = URL(string: "https://api.github.com/repos/aghamorad/mobox/commits/main") else {
+        guard let url = URL(string: "https://api.github.com/repos/aghamorad/mobox/releases/latest") else {
             update = .failed("Bad URL")
             return
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, timeoutInterval: 10)
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        req.setValue("MoBox-Mac", forHTTPHeaderField: "User-Agent")
+        req.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let sha = json["sha"] as? String {
-                let shortRemote = String(sha.prefix(7))
-                let commitDict = json["commit"] as? [String: Any]
-                let msg = ((commitDict?["message"] as? String) ?? "").components(separatedBy: "\n").first ?? ""
-                if buildCommit != "unknown" && buildCommit != "local" && shortRemote != buildCommit {
-                    update = .available(summary: msg)
-                } else {
-                    update = .upToDate
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let rawTag = json["tag_name"] as? String {
+                let latest = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+                let name = (json["name"] as? String) ?? "MoBox v\(latest)"
+                var macAsset: (String, URL)?
+                var checksumsURL: URL?
+                if let assets = json["assets"] as? [[String: Any]] {
+                    for a in assets {
+                        let fname = (a["name"] as? String) ?? ""
+                        guard let dl = (a["browser_download_url"] as? String).flatMap(URL.init(string:)) else { continue }
+                        if fname.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame {
+                            checksumsURL = dl
+                        } else if fname.lowercased().hasSuffix(".zip") && fname.lowercased().contains("mac") {
+                            macAsset = (fname, dl)
+                        }
+                    }
                 }
-            } else {
-                update = .failed("Could not check for updates")
+                if !latest.isEmpty && Self.isNewerVersion(latest, than: appVersion), let macAsset {
+                    update = .available(
+                        version: latest,
+                        summary: name,
+                        downloadURL: macAsset.1,
+                        assetName: macAsset.0,
+                        checksumsURL: checksumsURL
+                    )
+                    return
+                }
+                update = .upToDate
+                return
             }
+            update = .upToDate
         } catch {
             update = .failed("Offline")
         }
     }
 
     func installUpdate() async {
-        guard case .available = update else { return }
-        update = .updating
-        notice = "Downloading the latest MoBox update…"
-        let zipURL = URL(string: "https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/MoBox-Mac-universal.zip")!
-        do {
-            let (tmpZip, _) = try await URLSession.shared.download(from: zipURL)
-            let workDir = FileManager.default.temporaryDirectory.appendingPathComponent("mobox-update-\(UUID().uuidString)")
-            try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        guard case .available(let version, _, let downloadURL, let assetName, let checksumsURL) = update else { return }
+        let targetApp = Bundle.main.bundleURL.path.hasSuffix(".app")
+            ? Bundle.main.bundleURL.standardizedFileURL
+            : URL(fileURLWithPath: "/Applications/MoBox.app")
+        let parentDir = targetApp.deletingLastPathComponent()
+        guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
+            update = .failed("Move MoBox.app into Applications first to update automatically.")
+            return
+        }
 
+        update = .updating
+        notice = "Downloading MoBox v\(version)…"
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MoBox-Update-\(UUID().uuidString)", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+            let zipURL = stageDir.appendingPathComponent(assetName)
+            let extractDir = stageDir.appendingPathComponent("extracted", isDirectory: true)
+            try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
+
+            var dlReq = URLRequest(url: downloadURL, timeoutInterval: 180)
+            dlReq.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
+            let (tmpZip, dlResp) = try await URLSession.shared.download(for: dlReq)
+            guard let http = dlResp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                update = .failed("Could not download the update right now.")
+                return
+            }
+            try FileManager.default.moveItem(at: tmpZip, to: zipURL)
+
+            if let checksumsURL,
+               let (sumData, _) = try? await URLSession.shared.data(from: checksumsURL),
+               let sumText = String(data: sumData, encoding: .utf8),
+               let expected = Self.parseExpectedSha256(sumText, assetName: assetName) {
+                notice = "Verifying download integrity (SHA-256)…"
+                let actual = try Self.sha256Hex(of: zipURL)
+                guard actual.lowercased() == expected.lowercased() else {
+                    try? FileManager.default.removeItem(at: stageDir)
+                    update = .failed("Update failed SHA-256 verification and was discarded.")
+                    return
+                }
+            }
+
+            notice = "Unpacking MoBox v\(version)…"
             let unzip = Process()
             unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            unzip.arguments = ["-xk", tmpZip.path, workDir.path]
+            unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
             try unzip.run()
             unzip.waitUntilExit()
 
-            let newApp = workDir.appendingPathComponent("MoBox.app")
+            let extracted = (try? FileManager.default.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)) ?? []
             guard unzip.terminationStatus == 0,
-                  FileManager.default.fileExists(atPath: newApp.appendingPathComponent("Contents/MacOS/MoBox").path) else {
-                update = .failed("Downloaded update could not be unpacked.")
+                  let newApp = extracted.first(where: { $0.pathExtension == "app" }),
+                  FileManager.default.isExecutableFile(atPath: newApp.appendingPathComponent("Contents/MacOS/MoBox").path) else {
+                update = .failed("Downloaded archive did not contain a valid MoBox.app.")
                 return
             }
 
-            let targetApp = Bundle.main.bundleURL.path.hasSuffix(".app")
-                ? Bundle.main.bundleURL
-                : URL(fileURLWithPath: "/Applications/MoBox.app")
-            let trashApp = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent(".Trash/MoBox-old-\(Int(Date().timeIntervalSince1970)).app")
+            let xattr = Process()
+            xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+            xattr.arguments = ["-dr", "com.apple.quarantine", newApp.path]
+            try? xattr.run()
+            xattr.waitUntilExit()
 
+            let pid = ProcessInfo.processInfo.processIdentifier
+            let backupApp = parentDir.appendingPathComponent(".MoBox-backup-\(UUID().uuidString).app")
+            let scriptURL = stageDir.appendingPathComponent("apply-update.sh")
+            let script = """
+            #!/bin/sh
+            PID=\(pid)
+            TARGET=\(Self.shellQuote(targetApp.path))
+            BACKUP=\(Self.shellQuote(backupApp.path))
+            NEWAPP=\(Self.shellQuote(newApp.path))
+            STAGE=\(Self.shellQuote(stageDir.path))
+            i=0
+            while kill -0 "$PID" 2>/dev/null && [ $i -lt 30 ]; do
+              sleep 0.3
+              i=$((i+1))
+            done
+            if [ -e "$TARGET" ]; then
+              mv "$TARGET" "$BACKUP" || exit 1
+            fi
+            if mv "$NEWAPP" "$TARGET"; then
+              if [ -e "$BACKUP" ]; then
+                mv "$BACKUP" "$HOME/.Trash/MoBox-replaced-$(date +%s).app" 2>/dev/null || true
+              fi
+              open "$TARGET"
+            else
+              if [ -e "$BACKUP" ]; then mv "$BACKUP" "$TARGET"; fi
+            fi
+            rm -rf "$STAGE"
+            """
+            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+
+            notice = "Installing MoBox v\(version) and reopening…"
             stopBackend()
-            if FileManager.default.fileExists(atPath: targetApp.path) {
-                try FileManager.default.moveItem(at: targetApp, to: trashApp)
-            }
-            try FileManager.default.moveItem(at: newApp, to: targetApp)
+            let launcher = Process()
+            launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
+            launcher.arguments = [scriptURL.path]
+            launcher.standardInput = FileHandle.nullDevice
+            launcher.standardOutput = FileHandle.nullDevice
+            launcher.standardError = FileHandle.nullDevice
+            try launcher.run()
 
-            let relaunch = Process()
-            relaunch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            relaunch.arguments = ["-n", targetApp.path]
-            try relaunch.run()
-            NSApp.terminate(nil)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                NSApp.terminate(nil)
+            }
         } catch {
+            try? FileManager.default.removeItem(at: stageDir)
             update = .failed("Update failed: \(error.localizedDescription)")
         }
     }

@@ -141,6 +141,12 @@ public class MainActivity extends Activity implements SensorEventListener {
     private TextView btStatusText;
     private LinearLayout btDevicesContainer;
     private TextView audioStatusText;
+    private LinearLayout selfUpdateCard;
+    private TextView selfUpdateText;
+    private Button selfUpdateBtn;
+    private volatile String pendingUpdateApkUrl = "";
+    private volatile String pendingUpdateShaUrl = "";
+    private volatile String pendingUpdateVersion = "";
     private MagicMousePairer magicMousePairer;
     private volatile boolean busy = false;
     private volatile String discoveredBoxIp = "";
@@ -195,6 +201,25 @@ public class MainActivity extends Activity implements SensorEventListener {
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         sub.setPadding(0, dp(4), 0, dp(18));
         root.addView(sub);
+
+        // 0. Quiet In-App Self-Update Card (appears automatically when a newer MoBox release is ready)
+        selfUpdateCard = makeCard();
+        selfUpdateCard.setVisibility(View.GONE);
+        root.addView(selfUpdateCard, cardLp());
+
+        selfUpdateText = new TextView(this);
+        selfUpdateText.setText("A new MoBox update is ready to install.");
+        selfUpdateText.setTextColor(Color.parseColor("#5CE092"));
+        selfUpdateText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        selfUpdateText.setTypeface(Typeface.DEFAULT_BOLD);
+        selfUpdateText.setPadding(0, 0, 0, dp(8));
+        selfUpdateCard.addView(selfUpdateText);
+
+        selfUpdateBtn = makeButton("Update & Install MoBox Now", "#32B868", "#FFFFFF");
+        selfUpdateBtn.setOnClickListener(v -> installSelfUpdateAsync());
+        selfUpdateCard.addView(selfUpdateBtn);
+
+        checkSelfUpdateAsync();
 
         // 1. Apple Magic Mouse & Loud HDMI Audio Card (TOP on TV so zero scrolling needed!)
         LinearLayout mouseAudioCard = makeCard();
@@ -1131,5 +1156,137 @@ public class MainActivity extends Activity implements SensorEventListener {
         StringBuilder sb = new StringBuilder();
         for (byte b : digest) sb.append(String.format("%02x", b));
         return sb.toString();
+    }
+
+    private static String sha256FileHex(File file) throws Exception {
+        MessageDigest md = MessageDigest.getInstance("SHA-256");
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = fis.read(buf)) != -1) md.update(buf, 0, n);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    private static boolean isNewerVersion(String remote, String local) {
+        if (remote == null || remote.isEmpty()) return false;
+        if (local == null || local.isEmpty()) return true;
+        String[] a = remote.replaceFirst("^[vV]", "").split("\\.");
+        String[] b = local.replaceFirst("^[vV]", "").split("\\.");
+        int len = Math.max(a.length, b.length);
+        for (int i = 0; i < len; i++) {
+            int av = i < a.length ? parseIntPrefix(a[i]) : 0;
+            int bv = i < b.length ? parseIntPrefix(b[i]) : 0;
+            if (av != bv) return av > bv;
+        }
+        return false;
+    }
+
+    private static int parseIntPrefix(String s) {
+        StringBuilder digits = new StringBuilder();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= '0' && c <= '9') digits.append(c);
+            else break;
+        }
+        return digits.length() == 0 ? 0 : Integer.parseInt(digits.toString());
+    }
+
+    private void checkSelfUpdateAsync() {
+        new Thread(() -> {
+            try {
+                String currentVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                URL url = new URL("https://api.github.com/repos/aghamorad/mobox/releases/latest");
+                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                conn.setRequestProperty("User-Agent", "MoBox-Android/" + currentVer);
+                if (conn.getResponseCode() != 200) return;
+                JSONObject json = new JSONObject(readStream(conn.getInputStream()));
+                String latest = json.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
+                if (!isNewerVersion(latest, currentVer)) return;
+                JSONArray assets = json.optJSONArray("assets");
+                String apkUrl = "";
+                String shaUrl = "";
+                if (assets != null) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "");
+                        String dl = a.optString("browser_download_url", "");
+                        if (name.equalsIgnoreCase("MoBox.apk") || (apkUrl.isEmpty() && name.toLowerCase().endsWith(".apk"))) {
+                            apkUrl = dl;
+                        } else if (name.equalsIgnoreCase("SHA256SUMS.txt")) {
+                            shaUrl = dl;
+                        }
+                    }
+                }
+                if (apkUrl.isEmpty()) return;
+                pendingUpdateVersion = latest;
+                pendingUpdateApkUrl = apkUrl;
+                pendingUpdateShaUrl = shaUrl;
+                mainHandler.post(() -> {
+                    selfUpdateText.setText("MoBox v" + latest + " is ready! Press below to download and install right here.");
+                    selfUpdateBtn.setText("Update & Install MoBox v" + latest);
+                    selfUpdateCard.setVisibility(View.VISIBLE);
+                });
+            } catch (Exception ignored) {
+                // Silent when offline or rate-limited
+            }
+        }).start();
+    }
+
+    private void installSelfUpdateAsync() {
+        if (busy || pendingUpdateApkUrl.isEmpty()) return;
+        busy = true;
+        mainHandler.post(() -> {
+            selfUpdateBtn.setEnabled(false);
+            selfUpdateText.setText("Downloading MoBox v" + pendingUpdateVersion + "…");
+        });
+        new Thread(() -> {
+            try {
+                File apk = downloadToCache(pendingUpdateApkUrl, "MoBox-self-update.apk");
+                if (!pendingUpdateShaUrl.isEmpty()) {
+                    mainHandler.post(() -> selfUpdateText.setText("Verifying download integrity (SHA-256)…"));
+                    try {
+                        HttpURLConnection sc = (HttpURLConnection) new URL(pendingUpdateShaUrl).openConnection();
+                        sc.setConnectTimeout(8000);
+                        sc.setReadTimeout(8000);
+                        if (sc.getResponseCode() == 200) {
+                            String sums = readStream(sc.getInputStream());
+                            for (String line : sums.split("\\r?\\n")) {
+                                String[] parts = line.trim().split("\\s+");
+                                if (parts.length >= 2 && parts[parts.length - 1].replace("*", "").equalsIgnoreCase("MoBox.apk")) {
+                                    String expected = parts[0].toLowerCase();
+                                    String actual = sha256FileHex(apk).toLowerCase();
+                                    if (!expected.equals(actual)) {
+                                        apk.delete();
+                                        throw new Exception("Download failed SHA-256 verification.");
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    } catch (Exception verifyErr) {
+                        if (verifyErr.getMessage() != null && verifyErr.getMessage().contains("SHA-256")) {
+                            throw verifyErr;
+                        }
+                    }
+                }
+                mainHandler.post(() -> selfUpdateText.setText("Installing MoBox v" + pendingUpdateVersion + "… Confirm on screen."));
+                installApkSession(apk);
+            } catch (Exception e) {
+                final String err = e.getMessage();
+                mainHandler.post(() -> {
+                    selfUpdateText.setText("Update could not finish: " + err);
+                    selfUpdateBtn.setEnabled(true);
+                });
+            } finally {
+                busy = false;
+            }
+        }).start();
     }
 }
