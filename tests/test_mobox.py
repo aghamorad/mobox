@@ -40,8 +40,8 @@ class _FakeAdb(Adb):
 
 
 class MoBoxTests(unittest.TestCase):
-    def test_version_is_230(self):
-        self.assertEqual(__version__, "2.3.0")
+    def test_version_is_231(self):
+        self.assertEqual(__version__, "2.3.1")
 
     def test_repo_renamed_to_mobox(self):
         self.assertEqual(REPO_NAME, "mobox")
