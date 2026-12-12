@@ -227,12 +227,35 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         return  # Keep terminal quiet
 
+    def _is_trusted_origin(self) -> bool:
+        if (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin or origin == "null":
+            return True
+        try:
+            ohost = (urlparse(origin).hostname or "").lower()
+            host = (self.headers.get("Host") or "").split(":")[0].lower()
+            if ohost == host:
+                return True
+            if ohost in ("127.0.0.1", "localhost", "::1"):
+                return True
+            # Allow RFC1918 private LAN IPs for the couch phone web companion on home Wi-Fi
+            if ohost.startswith(("192.168.", "10.")):
+                return True
+            if ohost.startswith("172."):
+                parts = ohost.split(".")
+                if len(parts) == 4 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+                    return True
+            return False
+        except Exception:
+            return False
+
     def _send_json(self, data: dict[str, Any], status: int = 200) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        self.send_header("Access-Control-Allow-Origin", "*")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -248,10 +271,7 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_OPTIONS(self) -> None:
-        self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_response(403)
         self.end_headers()
 
     def do_GET(self) -> None:
@@ -283,6 +303,9 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self) -> None:
+        if not self._is_trusted_origin():
+            self._send_json({"ok": False, "error": "Cross-site request blocked."}, 403)
+            return
         parsed = urlparse(self.path)
         length = int(self.headers.get("Content-Length", "0") or "0")
         body: dict[str, Any] = {}

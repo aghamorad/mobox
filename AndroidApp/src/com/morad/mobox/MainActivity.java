@@ -1251,29 +1251,30 @@ public class MainActivity extends Activity implements SensorEventListener {
                 File apk = downloadToCache(pendingUpdateApkUrl, "MoBox-self-update.apk");
                 if (!pendingUpdateShaUrl.isEmpty()) {
                     mainHandler.post(() -> selfUpdateText.setText("Verifying download integrity (SHA-256)…"));
-                    try {
-                        HttpURLConnection sc = (HttpURLConnection) new URL(pendingUpdateShaUrl).openConnection();
-                        sc.setConnectTimeout(8000);
-                        sc.setReadTimeout(8000);
-                        if (sc.getResponseCode() == 200) {
-                            String sums = readStream(sc.getInputStream());
-                            for (String line : sums.split("\\r?\\n")) {
-                                String[] parts = line.trim().split("\\s+");
-                                if (parts.length >= 2 && parts[parts.length - 1].replace("*", "").equalsIgnoreCase("MoBox.apk")) {
-                                    String expected = parts[0].toLowerCase();
-                                    String actual = sha256FileHex(apk).toLowerCase();
-                                    if (!expected.equals(actual)) {
-                                        apk.delete();
-                                        throw new Exception("Download failed SHA-256 verification.");
-                                    }
-                                    break;
-                                }
-                            }
+                    HttpURLConnection sc = (HttpURLConnection) new URL(pendingUpdateShaUrl).openConnection();
+                    sc.setConnectTimeout(8000);
+                    sc.setReadTimeout(8000);
+                    if (sc.getResponseCode() != 200) {
+                        apk.delete();
+                        throw new Exception("Could not download SHA256SUMS.txt; update aborted safely.");
+                    }
+                    String sums = readStream(sc.getInputStream());
+                    String expected = null;
+                    for (String line : sums.split("\\r?\\n")) {
+                        String[] parts = line.trim().split("\\s+");
+                        if (parts.length >= 2 && parts[parts.length - 1].replace("*", "").equalsIgnoreCase("MoBox.apk")) {
+                            expected = parts[0].toLowerCase();
+                            break;
                         }
-                    } catch (Exception verifyErr) {
-                        if (verifyErr.getMessage() != null && verifyErr.getMessage().contains("SHA-256")) {
-                            throw verifyErr;
-                        }
+                    }
+                    if (expected == null || expected.length() != 64) {
+                        apk.delete();
+                        throw new Exception("SHA256SUMS.txt did not contain a valid MoBox.apk entry; update aborted safely.");
+                    }
+                    String actual = sha256FileHex(apk).toLowerCase();
+                    if (!expected.equals(actual)) {
+                        apk.delete();
+                        throw new Exception("Download failed SHA-256 verification and was discarded.");
                     }
                 }
                 mainHandler.post(() -> selfUpdateText.setText("Installing MoBox v" + pendingUpdateVersion + "… Confirm on screen."));

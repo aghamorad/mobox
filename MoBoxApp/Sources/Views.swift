@@ -265,7 +265,7 @@ struct HomeView: View {
 
             ScopeNote("Installs missing apps and fixes sleep and remote settings. It never deletes your existing apps or data.")
 
-            if case .available(let summary) = model.update {
+            if case .available(_, let summary, _, _, _) = model.update {
                 Card {
                     HStack(spacing: 14) {
                         Image(systemName: "arrow.down.circle.fill")
