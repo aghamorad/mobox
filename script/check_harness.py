@@ -72,6 +72,16 @@ def main() -> int:
     check("checkSelfUpdateAsync" in main_act_txt and "installSelfUpdateAsync" in main_act_txt,
           "MoBox.apk has native in-app self-updater")
 
+    # 6. Mobile UX & zero-scroll invariants (future-build guard)
+    for rel in ("AndroidApp/assets/index.html", "web/index.html"):
+        ui_txt = (ROOT / rel).read_text(encoding="utf-8")
+        check("user-scalable=no" not in ui_txt and "maximum-scale=1" not in ui_txt,
+              f"{rel} allows pinch zoom")
+        check("viewport-fit=cover" in ui_txt, f"{rel} sets viewport-fit=cover")
+        check("100dvh" in ui_txt, f"{rel} locks viewport to 100dvh")
+        check("overscroll-behavior" in ui_txt, f"{rel} sets overscroll-behavior")
+        check("prefers-reduced-motion" in ui_txt, f"{rel} honors prefers-reduced-motion")
+
     print(f"\nHarness check: {len(ERRORS)} failure(s).")
     return 1 if ERRORS else 0
 
