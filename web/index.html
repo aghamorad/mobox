@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>MoBox</title>
   <link rel="icon" type="image/png" href="/icon.png" />
   <style>
@@ -17,522 +17,440 @@
       --faint: #5E677A;
       --vermilion: #E84A27;
       --gold: #E5A913;
-      --cyan: #2ACADE;
       --green: #32B868;
       --radius: 14px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
+    html, body {
       margin: 0;
       padding: 0;
+      height: 100dvh;
+      overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
       background: var(--bg);
       color: var(--text);
-      min-height: 100vh;
-      line-height: 1.5;
+      line-height: 1.45;
       -webkit-font-smoothing: antialiased;
     }
-    .container {
-      max-width: 660px;
-      margin: 0 auto;
-      padding: 22px 16px 56px;
-    }
-    /* Editorial Header */
-    .top {
+    body { display: flex; flex-direction: column; }
+    .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      margin-bottom: 18px;
-    }
-    .brand-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .app-icon {
-      width: 48px;
-      height: 48px;
-      border-radius: 11px;
-      border: 1px solid var(--border-hi);
+      gap: 10px;
+      padding: max(10px, env(safe-area-inset-top)) 14px 10px;
+      border-bottom: 1px solid var(--border);
       flex-shrink: 0;
     }
-    .brand-title {
-      margin: 0;
-      font-size: 22px;
-      font-weight: 650;
-      letter-spacing: -0.4px;
+    .brand-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .app-icon { width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--border-hi); flex-shrink: 0; }
+    .brand-title { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.3px; }
+    .brand-sub { margin: 0; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .icon-btn {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border-hi);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 16px;
+      cursor: pointer;
+      flex-shrink: 0;
     }
-    .brand-sub {
-      margin: 1px 0 0;
-      font-size: 13px;
-      color: var(--muted);
+    main {
+      flex: 1;
+      min-height: 0;
+      max-width: 660px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
-    /* Segmented Switcher */
-    .seg {
+    .pane {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow: hidden;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 14px;
+    }
+    .hero-title { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.3px; }
+    .hero-detail { margin: 4px 0 10px; font-size: 13px; color: var(--muted); }
+    .stats-grid {
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-val { font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
+    .dot.ok { background: var(--green); }
+    .dot.warn { background: var(--gold); }
+    .subseg {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
       gap: 4px;
       background: var(--surface);
       padding: 4px;
       border-radius: 11px;
       border: 1px solid var(--border);
-      margin-bottom: 18px;
+      flex-shrink: 0;
     }
-    .seg button {
-      min-height: 44px;
+    .subseg.three { grid-template-columns: repeat(3, 1fr); }
+    .subseg button {
+      min-height: 40px;
       border: none;
       border-radius: 8px;
       background: transparent;
       color: var(--muted);
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 600;
       cursor: pointer;
-      transition: background 0.14s ease, color 0.14s ease;
     }
-    .seg button.active {
+    .subseg button.active {
       background: var(--surface-hi);
       color: var(--text);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
       border: 1px solid var(--border-hi);
     }
-    /* Scope Note */
-    .scope-note {
-      font-size: 13px;
-      color: var(--muted);
-      margin: 0 0 14px;
-      padding-left: 2px;
-    }
-    /* Cards */
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
-      padding: 20px;
-      margin-bottom: 14px;
-    }
-    .hero-head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      flex-wrap: wrap;
-    }
-    .hero-title {
-      margin: 0;
-      font-size: 24px;
-      font-weight: 650;
-      letter-spacing: -0.4px;
-    }
-    .hero-detail {
-      margin: 6px 0 0;
-      font-size: 14px;
-      color: var(--muted);
-    }
-    .divider {
-      height: 1px;
-      background: var(--border);
-      margin: 16px 0;
-    }
-    .stats-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
-    }
-    @media (min-width: 520px) {
-      .stats-grid { grid-template-columns: repeat(4, 1fr); }
-    }
-    .stat-label {
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 3px;
-    }
-    .stat-val {
-      font-size: 14px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-    .dot {
-      width: 8px;
-      height: 8px;
-      border-radius: 50%;
-      background: var(--faint);
-      flex-shrink: 0;
-    }
-    .dot.ok { background: var(--green); }
-    .dot.warn { background: var(--gold); }
-    /* Buttons */
     .btn {
-      min-height: 48px;
-      padding: 11px 16px;
+      min-height: 44px;
+      padding: 9px 14px;
       border-radius: 10px;
       border: 1px solid var(--border-hi);
       background: var(--surface-hi);
       color: var(--text);
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      transition: opacity 0.12s ease, transform 0.08s ease;
+      gap: 6px;
     }
-    .btn:active { transform: scale(0.985); }
     .btn:disabled { opacity: 0.45; cursor: default; }
-    .btn-primary {
-      background: var(--vermilion);
-      border-color: rgba(255, 255, 255, 0.18);
-      color: #fff;
-    }
-    .btn-green {
-      background: var(--green);
-      border-color: rgba(255, 255, 255, 0.18);
-      color: #fff;
-    }
+    .btn-primary { background: var(--vermilion); border-color: rgba(255,255,255,0.18); color: #fff; }
+    .btn-green { background: var(--green); border-color: rgba(255,255,255,0.18); color: #fff; }
     .btn-full { width: 100%; }
-    .btn-row {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 12px;
-    }
-    @media (max-width: 480px) {
-      .btn-row { grid-template-columns: 1fr; }
-    }
-    /* Progress */
-    .prog-track {
-      margin-top: 14px;
-      height: 6px;
-      border-radius: 3px;
-      background: rgba(255, 255, 255, 0.07);
-      overflow: hidden;
-    }
-    .prog-fill {
-      height: 100%;
-      width: 0%;
-      background: var(--green);
-      transition: width 0.25s ease;
-    }
-    /* Key-value Info Rows */
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .prog-track { margin-top: 10px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.07); overflow: hidden; }
+    .prog-fill { height: 100%; width: 0%; background: var(--green); transition: width 0.25s ease; }
     .kv-row {
       display: flex;
       justify-content: space-between;
       align-items: baseline;
       padding: 7px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
-      font-size: 14px;
-      gap: 12px;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+      font-size: 13px;
+      gap: 10px;
     }
     .kv-row:last-child { border-bottom: none; }
     .kv-k { color: var(--muted); }
-    .kv-v {
-      font-weight: 500;
-      text-align: right;
-      font-variant-numeric: tabular-nums;
-    }
-    /* Hardware Remote Pad */
+    .kv-v { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
     .dpad {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 10px;
+      gap: 8px;
       max-width: 300px;
-      margin: 14px auto 6px;
+      width: 100%;
+      margin: 6px auto 0;
     }
-    .dpad .btn {
-      min-height: 58px;
-      font-size: 15px;
-      border-radius: 12px;
-    }
-    .dpad .btn-ok {
-      background: var(--text);
-      color: var(--bg);
-      font-weight: 750;
-      border: none;
-    }
-    /* List rows */
+    .dpad .btn { min-height: 54px; font-size: 14px; border-radius: 12px; }
+    .dpad .btn-ok { background: var(--text); color: var(--bg); font-weight: 750; border: none; }
     .list-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
-      padding: 13px 0;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
     }
     .list-row:last-child { border-bottom: none; }
-    .list-title {
-      margin: 0;
-      font-size: 15px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-    .list-desc {
-      margin: 3px 0 0;
-      font-size: 13px;
-      color: var(--muted);
-    }
-    .chip {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(255, 255, 255, 0.08);
-      color: var(--muted);
-    }
-    .chip.green { background: rgba(50, 184, 104, 0.16); color: #5CE092; }
-    .chip.warn { background: rgba(229, 169, 19, 0.16); color: var(--gold); }
-    .input-bar {
-      display: flex;
-      gap: 8px;
-      margin-top: 12px;
-    }
+    .list-title { margin: 0; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .list-desc { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+    .chip { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 999px; background: rgba(255,255,255,0.08); color: var(--muted); }
+    .chip.green { background: rgba(50,184,104,0.16); color: #5CE092; }
+    .chip.warn { background: rgba(229,169,19,0.16); color: var(--gold); }
+    .input-bar { display: flex; gap: 8px; }
     .input-bar input {
       flex: 1;
+      min-width: 0;
       min-height: 46px;
       border-radius: 10px;
       border: 1px solid var(--border-hi);
       background: var(--bg);
       color: var(--text);
       padding: 0 12px;
-      font-size: 15px;
+      font-size: 16px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .pager button { min-height: 40px; padding: 6px 14px; font-size: 13px; }
+    .pager span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .bottom-nav button {
+      min-height: 48px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .bottom-nav button.active {
+      background: var(--surface-hi);
+      color: var(--text);
+      border: 1px solid var(--border-hi);
+    }
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.58);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 40;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 660px;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      border-radius: 20px 20px 0 0;
+      padding: 16px 16px max(18px, env(safe-area-inset-bottom));
     }
     .toast {
       position: fixed;
-      bottom: 20px;
+      bottom: 72px;
       left: 50%;
       transform: translateX(-50%);
       background: var(--surface-hi);
       color: var(--text);
       border: 1px solid var(--border-hi);
-      padding: 11px 18px;
+      padding: 9px 16px;
       border-radius: 10px;
-      font-size: 14px;
+      font-size: 13px;
       font-weight: 500;
-      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+      box-shadow: 0 10px 30px rgba(0,0,0,0.55);
       z-index: 100;
       display: none;
+      white-space: nowrap;
     }
-    .footer {
+    .footer-meta {
+      margin-top: auto;
       display: flex;
       justify-content: space-between;
       color: var(--faint);
-      font-size: 12px;
-      margin-top: 28px;
-      padding: 0 4px;
+      font-size: 10px;
+      opacity: 0.7;
     }
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="top">
-      <div class="brand-row">
-        <img src="/icon.png" alt="MoBox" class="app-icon" onerror="this.style.display='none'" />
-        <div>
-          <h1 class="brand-title">MoBox</h1>
-          <p class="brand-sub">Your TV box, without the clutter.</p>
-        </div>
-      </div>
-      <button class="btn" style="min-height:40px; padding:8px 12px; font-size:13px;" onclick="refreshStatus(true)">
-        Refresh
-      </button>
-    </div>
-
-    <div class="seg">
-      <button class="active" id="tabSimple" onclick="setMode('simple')">Simple (75)</button>
-      <button id="tabRemote" onclick="setMode('remote')">TV remote</button>
-      <button id="tabAdvanced" onclick="setMode('advanced')">Advanced (35)</button>
-    </div>
-
-    <!-- HERO / STATUS CARD -->
-    <div class="card">
-      <div class="hero-head">
-        <div style="flex:1; min-width:220px;">
-          <h2 class="hero-title" id="heroTitle">Looking for your Mi Box</h2>
-          <p class="hero-detail" id="heroDetail">Checking your home Wi-Fi for the box.</p>
-        </div>
-        <button class="btn btn-green" id="btnHero" onclick="runSimpleSetup()">
-          Set Up Mi Box
-        </button>
-      </div>
-
-      <div id="progWrap" class="hidden">
-        <div class="prog-track"><div class="prog-fill" id="progBar"></div></div>
-        <p id="progLabel" style="margin:6px 0 0; font-size:13px; color:var(--muted);"></p>
-      </div>
-
-      <div class="divider"></div>
-
-      <div class="stats-grid">
-        <div>
-          <div class="stat-label">Box</div>
-          <div class="stat-val"><span class="dot" id="dotBox"></span><span id="valBox">Scanning</span></div>
-        </div>
-        <div>
-          <div class="stat-label">TV remote wake</div>
-          <div class="stat-val"><span class="dot" id="dotWake"></span><span id="valWake">—</span></div>
-        </div>
-        <div>
-          <div class="stat-label">Mouse helper</div>
-          <div class="stat-val"><span class="dot" id="dotMouse"></span><span id="valMouse">—</span></div>
-        </div>
-        <div>
-          <div class="stat-label">4K slideshow</div>
-          <div class="stat-val"><span class="dot" id="dotSlide"></span><span id="valSlide">—</span></div>
-        </div>
-      </div>
-
-      <div class="input-bar hidden" id="ipBar">
-        <input type="text" id="ipInput" value="192.168.0.117" placeholder="192.168.0.117" />
-        <button class="btn btn-primary" onclick="connectManualIp()">Connect</button>
+  <header class="topbar">
+    <div class="brand-row">
+      <img src="/icon.png" alt="MoBox" class="app-icon" onerror="this.style.display='none'" />
+      <div style="min-width:0;">
+        <h1 class="brand-title">MoBox</h1>
+        <p class="brand-sub" id="heroSub">Checking your home Wi-Fi…</p>
       </div>
     </div>
+    <div style="display:flex; gap:6px;">
+      <button class="icon-btn" type="button" aria-label="Refresh status" onclick="refreshStatus(true)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
+      <button class="icon-btn" type="button" aria-label="Box settings and info" onclick="toggleMenu(true)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+    </div>
+  </header>
 
-    <!-- 1. SIMPLE MODE -->
-    <div id="viewSimple">
-      <p class="scope-note">
-        Installs missing apps and fixes sleep and remote settings. Your existing apps and data stay untouched.
-      </p>
+  <main>
+    <!-- 1. HOME / SIMPLE -->
+    <section id="viewSimple" class="pane">
+      <div class="card">
+        <h2 class="hero-title" id="heroTitle">Looking for your Mi Box</h2>
+        <p class="hero-detail" id="heroDetail">Checking your home Wi-Fi for the box.</p>
+        <button class="btn btn-green btn-full" id="btnHero" type="button" onclick="runSimpleSetup()">Set Up Mi Box</button>
+        <div id="progWrap" class="hidden">
+          <div class="prog-track"><div class="prog-fill" id="progBar"></div></div>
+          <p id="progLabel" style="margin:5px 0 0; font-size:12px; color:var(--muted);"></p>
+        </div>
+      </div>
 
       <div class="card">
-        <h3 class="list-title" style="margin-bottom:8px;">Quick actions on the TV</h3>
+        <div class="stats-grid">
+          <div><div class="stat-label">Box</div><div class="stat-val"><span class="dot" id="dotBox"></span><span id="valBox">Scanning</span></div></div>
+          <div><div class="stat-label">TV remote wake</div><div class="stat-val"><span class="dot" id="dotWake"></span><span id="valWake">—</span></div></div>
+          <div><div class="stat-label">Mouse helper</div><div class="stat-val"><span class="dot" id="dotMouse"></span><span id="valMouse">—</span></div></div>
+          <div><div class="stat-label">4K slideshow</div><div class="stat-val"><span class="dot" id="dotSlide"></span><span id="valSlide">—</span></div></div>
+        </div>
+      </div>
+
+      <div class="card">
         <div class="btn-row">
-          <button class="btn" onclick="doAction('slideshow')">Start 4K Space &amp; Nature Slideshow</button>
-          <button class="btn" onclick="doAction('bluetooth')">Pair Apple Magic Mouse on TV</button>
-        </div>
-        <div class="btn-row">
-          <button class="btn" onclick="setMode('remote')">Open Couch TV Remote</button>
-          <button class="btn" onclick="document.getElementById('ipBar').classList.toggle('hidden')">Change Box IP Address</button>
+          <button class="btn" type="button" onclick="doAction('slideshow')">4K Slideshow</button>
+          <button class="btn" type="button" onclick="doAction('bluetooth')">Pair Mouse</button>
+          <button class="btn" type="button" onclick="setMode('remote')">TV Remote</button>
+          <button class="btn" type="button" onclick="toggleMenu(true)">Box IP / Info</button>
         </div>
       </div>
 
-      <div class="card" id="simpleBoxCard">
-        <h3 class="list-title" style="margin-bottom:8px;">This box</h3>
-        <div id="simpleKv">
-          <div class="kv-row"><span class="kv-k">Status</span><span class="kv-v">Waiting for connection</span></div>
+      <div class="footer-meta">
+        <span>Made by Morad</span>
+        <span id="verFooter">MoBox v2.1.0</span>
+      </div>
+    </section>
+
+    <!-- 2. TV REMOTE -->
+    <section id="viewRemote" class="pane hidden">
+      <div class="subseg three">
+        <button class="active" id="subPad" type="button" onclick="setRemoteSub('pad')">D-Pad</button>
+        <button id="subTrack" type="button" onclick="setRemoteSub('track')">Trackpad</button>
+        <button id="subOpen" type="button" onclick="setRemoteSub('open')">Apps</button>
+      </div>
+
+      <div id="remPad" class="card" style="flex:1; min-height:0; display:flex; flex-direction:column; justify-content:center;">
+        <div class="dpad">
+          <button class="btn" type="button" onclick="sendKey('BACK')">Back</button>
+          <button class="btn" type="button" onclick="sendKey('UP')">Up</button>
+          <button class="btn" type="button" onclick="sendKey('HOME')">Home</button>
+          <button class="btn" type="button" onclick="sendKey('LEFT')">Left</button>
+          <button class="btn btn-ok" type="button" onclick="sendKey('OK')">OK</button>
+          <button class="btn" type="button" onclick="sendKey('RIGHT')">Right</button>
+          <button class="btn" type="button" onclick="sendKey('VOL_DOWN')">Vol −</button>
+          <button class="btn" type="button" onclick="sendKey('DOWN')">Down</button>
+          <button class="btn" type="button" onclick="sendKey('VOL_UP')">Vol +</button>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:12px;">
+          <button class="btn" type="button" style="min-height:42px; font-size:13px;" onclick="sendKey('PLAY_PAUSE')">Play / Pause</button>
+          <button class="btn" type="button" style="min-height:42px; font-size:13px;" onclick="sendKey('MUTE')">Mute</button>
+          <button class="btn" type="button" style="min-height:42px; font-size:13px;" onclick="sendKey('MENU')">Menu</button>
         </div>
       </div>
 
-      <div class="card">
-        <h3 class="list-title" style="margin-bottom:6px;">What the setup button actually does</h3>
-        <p class="list-desc" style="font-size:14px; line-height:1.55;">
-          It checks whether your box is 32-bit or 64-bit, installs any missing core apps (Hume home screen, TV Live, SmartTube, TV Bro, SlamVision, MATVT mouse helper, and Aerial Views 4K Space &amp; Nature slideshow), turns off the Samsung TV deep-sleep bug so your TV remote always wakes the box, and sets Hume as your home screen.
-        </p>
-      </div>
-    </div>
-
-    <!-- 2. TV REMOTE MODE -->
-    <div id="viewRemote" class="hidden">
-      <p class="scope-note">Sends standard Android TV key presses and live pointer gestures over Wi-Fi.</p>
-      <div class="card">
-        <h3 class="list-title">Trackpad &amp; Scroll</h3>
-        <p class="list-desc" style="margin-bottom:10px;">Slide on the pad to move the pointer, tap to click, or use the right strip to scroll.</p>
-        <div style="display:flex; gap:10px; align-items:stretch;">
-          <div id="touchPad" style="flex:1; height:175px; border-radius:12px; background:var(--bg); border:1px solid var(--border-hi); display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:14px; touch-action:none; user-select:none;">
+      <div id="remTrack" class="card hidden" style="flex:1; min-height:0; display:flex; flex-direction:column; gap:10px;">
+        <div style="display:flex; gap:10px; align-items:stretch; flex:1; min-height:0;">
+          <div id="touchPad" style="flex:1; border-radius:12px; background:var(--bg); border:1px solid var(--border-hi); display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:14px; touch-action:none; user-select:none;">
             Slide to move • Tap to click
           </div>
-          <div id="scrollStrip" style="width:52px; height:175px; border-radius:12px; background:var(--bg); border:1px solid var(--border-hi); display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:10px 0; color:var(--muted); font-size:12px; touch-action:none; user-select:none;">
+          <div id="scrollStrip" style="width:52px; border-radius:12px; background:var(--bg); border:1px solid var(--border-hi); display:flex; flex-direction:column; align-items:center; justify-content:space-between; padding:10px 0; color:var(--muted); font-size:12px; touch-action:none; user-select:none;">
             <span>▲</span>
             <span style="writing-mode:vertical-rl; font-size:11px;">SCROLL</span>
             <span>▼</span>
           </div>
         </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:10px;">
-          <button class="btn btn-green" onclick="sendPtr('C')">Click</button>
-          <button class="btn" onclick="sendPtr('R')">Back</button>
-          <button class="btn" onclick="sendPtr('CENTER')">Center</button>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px;">
+          <button class="btn btn-green" type="button" onclick="sendPtr('C')">Click</button>
+          <button class="btn" type="button" onclick="sendPtr('R')">Back</button>
+          <button class="btn" type="button" onclick="sendPtr('CENTER')">Center</button>
         </div>
-      </div>
-
-      <div class="card">
-        <h3 class="list-title">Type on TV</h3>
-        <div class="input-bar" style="margin-top:8px;">
+        <div class="input-bar">
           <input type="text" id="tvText" placeholder="Search or type a URL…" />
-          <button class="btn btn-primary" style="width:auto;" onclick="sendTextToTv()">Send</button>
+          <button class="btn btn-primary" type="button" onclick="sendTextToTv()">Send</button>
         </div>
       </div>
 
-      <div class="card">
-        <h3 class="list-title">Directional pad &amp; media</h3>
-        <div class="dpad">
-          <button class="btn" onclick="sendKey('BACK')">Back</button>
-          <button class="btn" onclick="sendKey('UP')">Up</button>
-          <button class="btn" onclick="sendKey('HOME')">Home</button>
-          <button class="btn" onclick="sendKey('LEFT')">Left</button>
-          <button class="btn btn-ok" onclick="sendKey('OK')">OK</button>
-          <button class="btn" onclick="sendKey('RIGHT')">Right</button>
-          <button class="btn" onclick="sendKey('VOL_DOWN')">Vol −</button>
-          <button class="btn" onclick="sendKey('DOWN')">Down</button>
-          <button class="btn" onclick="sendKey('VOL_UP')">Vol +</button>
-        </div>
-        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; margin-top:10px;">
-          <button class="btn" style="min-height:42px; font-size:13px;" onclick="sendKey('PLAY_PAUSE')">Play / Pause</button>
-          <button class="btn" style="min-height:42px; font-size:13px;" onclick="sendKey('MUTE')">Mute</button>
-          <button class="btn" style="min-height:42px; font-size:13px;" onclick="sendKey('MENU')">Menu</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3 class="list-title" style="margin-bottom:8px;">Open on TV</h3>
+      <div id="remOpen" class="card hidden" style="flex:1; min-height:0;">
         <div class="btn-row">
-          <button class="btn" onclick="launchApp('mytv')">TV Live (IPTV)</button>
-          <button class="btn" onclick="launchApp('smarttube')">SmartTube</button>
-          <button class="btn" onclick="launchApp('slamvision')">SlamVision</button>
-          <button class="btn" onclick="launchApp('tvbro')">TV Bro Browser</button>
-          <button class="btn" onclick="doAction('slideshow')">4K Space Slideshow</button>
-          <button class="btn" onclick="doAction('bluetooth')">Bluetooth Pairing</button>
+          <button class="btn" type="button" onclick="launchApp('mytv')">TV Live (IPTV)</button>
+          <button class="btn" type="button" onclick="launchApp('smarttube')">SmartTube</button>
+          <button class="btn" type="button" onclick="launchApp('slamvision')">SlamVision</button>
+          <button class="btn" type="button" onclick="launchApp('tvbro')">TV Bro Browser</button>
+          <button class="btn" type="button" onclick="doAction('slideshow')">4K Slideshow</button>
+          <button class="btn" type="button" onclick="doAction('bluetooth')">Bluetooth</button>
         </div>
       </div>
-    </div>
+    </section>
 
-    <!-- 3. ADVANCED MODE -->
-    <div id="viewAdvanced" class="hidden">
-      <p class="scope-note">Direct control over individual apps, preloaded clutter, and hardware diagnostics.</p>
+    <!-- 3. APPS (PAGINATED) -->
+    <section id="viewApps" class="pane hidden">
+      <div class="card" style="flex:1; min-height:0; display:flex; flex-direction:column;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <h2 class="list-title">Apps <span class="chip" id="archChip">Auto-ABI</span></h2>
+        </div>
+        <div id="appsList" style="flex:1; min-height:0;"></div>
+        <div class="pager">
+          <button class="btn" id="appsPrev" type="button" onclick="appsPage--; renderApps();">Prev</button>
+          <span id="appsPageInfo">1 / 1</span>
+          <button class="btn" id="appsNext" type="button" onclick="appsPage++; renderApps();">Next</button>
+        </div>
+      </div>
+    </section>
 
-      <div class="card">
-        <h3 class="list-title" style="margin-bottom:8px;">Hardware &amp; remote fixes</h3>
+    <!-- 4. CLUTTER / FIXES (PAGINATED) -->
+    <section id="viewFixes" class="pane hidden">
+      <div class="subseg">
+        <button class="active" id="subClutter" type="button" onclick="setFixSub('clutter')">Clutter</button>
+        <button id="subHardware" type="button" onclick="setFixSub('hardware')">Hardware</button>
+      </div>
+
+      <div id="fixClutter" class="card" style="flex:1; min-height:0; display:flex; flex-direction:column;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <h2 class="list-title">Clutter</h2>
+          <button class="btn btn-primary" type="button" style="min-height:38px; padding:6px 10px; font-size:12px;" onclick="doAction('debloat_safe')">Disable Safe</button>
+        </div>
+        <div id="bloatList" style="flex:1; min-height:0;"></div>
+        <div class="pager">
+          <button class="btn" id="bloatPrev" type="button" onclick="bloatPage--; renderBloat();">Prev</button>
+          <span id="bloatPageInfo">1 / 1</span>
+          <button class="btn" id="bloatNext" type="button" onclick="bloatPage++; renderBloat();">Next</button>
+        </div>
+      </div>
+
+      <div id="fixHardware" class="card hidden" style="flex:1; min-height:0; display:flex; flex-direction:column; gap:10px;">
         <div class="btn-row">
-          <button class="btn" onclick="doAction('tv_wake_fix')">Apply TV-Remote Wake Fix</button>
-          <button class="btn" onclick="doAction('enable_matvt')">Enable MATVT Mouse Helper</button>
-          <button class="btn" onclick="setHome('hume')">Set Hume as Home Screen</button>
-          <button class="btn" onclick="setHome('hume')">Set Hume as Home Screen</button>
+          <button class="btn" type="button" onclick="doAction('tv_wake_fix')">TV-Remote Wake Fix</button>
+          <button class="btn" type="button" onclick="doAction('enable_matvt')">Enable MATVT</button>
         </div>
+        <button class="btn btn-full" type="button" onclick="setHome('hume')">Set Hume as Home Screen</button>
+        <div id="advKv" style="margin-top:4px;"></div>
       </div>
+    </section>
+  </main>
 
-      <div class="card">
-        <h3 class="list-title">Apps <span class="chip" id="archChip">Auto-ABI</span></h3>
-        <p class="list-desc" style="margin-bottom:10px;">Matched to your box's processor automatically.</p>
-        <div id="appsList"></div>
+  <nav class="bottom-nav" aria-label="MoBox navigation">
+    <button class="active" id="tabSimple" type="button" onclick="setMode('simple')">Simple</button>
+    <button id="tabRemote" type="button" onclick="setMode('remote')">Remote</button>
+    <button id="tabApps" type="button" onclick="setMode('apps')">Apps</button>
+    <button id="tabFixes" type="button" onclick="setMode('fixes')">Fixes</button>
+  </nav>
+
+  <!-- HAMBURGER MENU / IP & INFO SHEET -->
+  <div id="menuSheet" class="sheet-backdrop hidden" onclick="if(event.target===this)toggleMenu(false)">
+    <div class="sheet" role="dialog" aria-label="Box connection and details">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0; font-size:17px;">Box Connection &amp; Info</h2>
+        <button class="icon-btn" type="button" aria-label="Close" onclick="toggleMenu(false)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
       </div>
-
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:10px;">
-          <div>
-            <h3 class="list-title">Clutter</h3>
-            <p class="list-desc">Uses pm disable-user. Nothing is deleted.</p>
-          </div>
-          <button class="btn btn-primary" style="min-height:40px; font-size:13px;" onclick="doAction('debloat_safe')">
-            Disable Safe Clutter
-          </button>
-        </div>
-        <div id="bloatList"></div>
+      <div class="input-bar" style="margin-bottom:10px;">
+        <input type="text" id="ipInput" value="" placeholder="Mi Box IP (e.g. 192.168.0.x)" />
+        <button class="btn btn-primary" type="button" onclick="connectManualIp()">Connect</button>
       </div>
-
-      <div class="card">
-        <h3 class="list-title" style="margin-bottom:8px;">Box &amp; firmware</h3>
-        <div id="advKv"></div>
+      <div id="simpleKv">
+        <div class="kv-row"><span class="kv-k">Status</span><span class="kv-v">Waiting for connection</span></div>
       </div>
-    </div>
-
-    <div class="footer">
-      <span>Made by Morad</span>
-      <span id="verFooter">MoBox v2.1.0</span>
     </div>
   </div>
 
@@ -540,6 +458,9 @@
 
   <script>
     let pollTimer = null;
+    let allApps = [], appsPage = 0;
+    let allBloat = [], bloatPage = 0;
+    const PER_PAGE = 4;
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -550,12 +471,73 @@
     }
 
     function setMode(m) {
-      document.getElementById('tabSimple').classList.toggle('active', m === 'simple');
-      document.getElementById('tabRemote').classList.toggle('active', m === 'remote');
-      document.getElementById('tabAdvanced').classList.toggle('active', m === 'advanced');
-      document.getElementById('viewSimple').classList.toggle('hidden', m !== 'simple');
-      document.getElementById('viewRemote').classList.toggle('hidden', m !== 'remote');
-      document.getElementById('viewAdvanced').classList.toggle('hidden', m !== 'advanced');
+      ['Simple', 'Remote', 'Apps', 'Fixes'].forEach(n => {
+        const k = n.toLowerCase();
+        document.getElementById('tab' + n).classList.toggle('active', m === k);
+        document.getElementById('view' + n).classList.toggle('hidden', m !== k);
+      });
+    }
+
+    function setRemoteSub(s) {
+      document.getElementById('subPad').classList.toggle('active', s === 'pad');
+      document.getElementById('subTrack').classList.toggle('active', s === 'track');
+      document.getElementById('subOpen').classList.toggle('active', s === 'open');
+      document.getElementById('remPad').classList.toggle('hidden', s !== 'pad');
+      document.getElementById('remTrack').classList.toggle('hidden', s !== 'track');
+      document.getElementById('remOpen').classList.toggle('hidden', s !== 'open');
+    }
+
+    function setFixSub(s) {
+      document.getElementById('subClutter').classList.toggle('active', s === 'clutter');
+      document.getElementById('subHardware').classList.toggle('active', s === 'hardware');
+      document.getElementById('fixClutter').classList.toggle('hidden', s !== 'clutter');
+      document.getElementById('fixHardware').classList.toggle('hidden', s !== 'hardware');
+    }
+
+    function toggleMenu(show) {
+      document.getElementById('menuSheet').classList.toggle('hidden', !show);
+    }
+
+    function renderApps() {
+      const total = Math.max(1, Math.ceil(allApps.length / PER_PAGE));
+      appsPage = Math.min(Math.max(0, appsPage), total - 1);
+      const slice = allApps.slice(appsPage * PER_PAGE, (appsPage + 1) * PER_PAGE);
+      document.getElementById('appsList').innerHTML = slice.length
+        ? slice.map(a => `
+          <div class="list-row">
+            <div style="min-width:0;">
+              <h4 class="list-title">${a.title} ${a.installed ? '<span class="chip green">Installed</span>' : ''}</h4>
+              <p class="list-desc">${a.detail}</p>
+            </div>
+            <button class="btn" type="button" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
+              onclick="installApp('${a.key}')">${a.installed ? 'Reinstall' : 'Install'}</button>
+          </div>
+        `).join('')
+        : '<p class="list-desc">No apps loaded yet.</p>';
+      document.getElementById('appsPageInfo').textContent = `${appsPage + 1} / ${total}`;
+      document.getElementById('appsPrev').disabled = appsPage === 0;
+      document.getElementById('appsNext').disabled = appsPage >= total - 1;
+    }
+
+    function renderBloat() {
+      const total = Math.max(1, Math.ceil(allBloat.length / PER_PAGE));
+      bloatPage = Math.min(Math.max(0, bloatPage), total - 1);
+      const slice = allBloat.slice(bloatPage * PER_PAGE, (bloatPage + 1) * PER_PAGE);
+      document.getElementById('bloatList').innerHTML = slice.length
+        ? slice.map(b => `
+          <div class="list-row">
+            <div style="min-width:0;">
+              <h4 class="list-title">${b.title} <span class="chip">${b.category}</span> ${b.disabled ? '<span class="chip warn">Disabled</span>' : ''}</h4>
+              <p class="list-desc">${b.detail}</p>
+            </div>
+            <button class="btn" type="button" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
+              onclick="togglePkg('${b.package}', ${!b.disabled})">${b.disabled ? 'Restore' : 'Disable'}</button>
+          </div>
+        `).join('')
+        : '<p class="list-desc">No clutter entries loaded yet.</p>';
+      document.getElementById('bloatPageInfo').textContent = `${bloatPage + 1} / ${total}`;
+      document.getElementById('bloatPrev').disabled = bloatPage === 0;
+      document.getElementById('bloatNext').disabled = bloatPage >= total - 1;
     }
 
     async function refreshStatus(scan = false) {
@@ -565,6 +547,7 @@
         renderState(data);
       } catch (e) {
         document.getElementById('heroTitle').textContent = 'Can’t reach the MoBox helper';
+        document.getElementById('heroSub').textContent = 'Offline';
         document.getElementById('heroDetail').textContent = 'Make sure MoBox is open on your Mac and your phone is on the same Wi-Fi.';
       }
     }
@@ -586,10 +569,11 @@
 
       if (connected) {
         const allReady = fw.tv_wake_ready && fw.matvt_active && fw.aerialviews_active;
+        document.getElementById('heroSub').textContent = fw.model;
         document.getElementById('heroTitle').textContent = allReady ? 'Your Mi Box is ready' : `Connected to ${fw.model}`;
         document.getElementById('heroDetail').textContent = allReady
-          ? 'TV-remote wake is protected, MATVT mouse helper is active, and the 4K Space & Nature slideshow runs after 5 minutes idle.'
-          : 'Press Set Up Mi Box to install missing apps, protect TV-remote wake, and turn on the 4K slideshow.';
+          ? 'TV-remote wake is protected, MATVT is active, and 4K slideshow is ready.'
+          : 'Tap below to install missing apps and protect TV-remote wake.';
         document.getElementById('btnHero').textContent = data.busy ? 'Working…' : (allReady ? 'Run Setup Again' : 'Set Up Mi Box');
         document.getElementById('valBox').textContent = fw.model;
         document.getElementById('valWake').textContent = fw.tv_wake_ready ? 'Protected' : 'Needs fix';
@@ -610,21 +594,19 @@
         ).join('');
 
         const advRows = [
-          ...kvRows,
           ['Linux kernel', fw.kernel],
-          ['HDMI-CEC (Anynet+)', fw.hdmi_cec_enabled ? 'Enabled' : 'Disabled'],
-          ['TV-triggered deep sleep', fw.hdmi_auto_device_off === false ? 'Off (safe)' : 'On (causes coma)'],
-          ['Kernel HID drivers', (fw.hid_drivers || []).join(', ')],
-          ['Magic Mouse driver', fw.has_magicmouse_driver ? 'hid-magicmouse' : 'Not in kernel 4.9 (pointer + click)'],
+          ['HDMI-CEC', fw.hdmi_cec_enabled ? 'Enabled' : 'Disabled'],
+          ['Deep sleep', fw.hdmi_auto_device_off === false ? 'Off (safe)' : 'On (causes coma)'],
+          ['Magic Mouse', fw.has_magicmouse_driver ? 'hid-magicmouse' : 'Pointer + click'],
         ];
         document.getElementById('advKv').innerHTML = advRows.map(([k, v]) =>
           `<div class="kv-row"><span class="kv-k">${k}</span><span class="kv-v">${v}</span></div>`
         ).join('');
       } else {
+        document.getElementById('heroSub').textContent = 'Not found';
         document.getElementById('heroTitle').textContent = 'Can’t see the Mi Box';
-        document.getElementById('heroDetail').textContent = 'Make sure the TV and Mi Box are on and connected to this Wi-Fi.';
+        document.getElementById('heroDetail').textContent = 'Check Wi-Fi or tap the menu button to enter the Box IP manually.';
         document.getElementById('valBox').textContent = 'Not found';
-        document.getElementById('ipBar').classList.remove('hidden');
       }
 
       const pw = document.getElementById('progWrap');
@@ -637,42 +619,8 @@
         pw.classList.add('hidden');
       }
 
-      if (data.apps) {
-        document.getElementById('appsList').innerHTML = data.apps.map(a => `
-          <div class="list-row">
-            <div>
-              <h4 class="list-title">
-                ${a.title}
-                ${a.installed ? '<span class="chip green">Installed</span>' : ''}
-              </h4>
-              <p class="list-desc">${a.detail}</p>
-            </div>
-            <button class="btn" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
-              onclick="installApp('${a.key}')">
-              ${a.installed ? 'Reinstall' : 'Install'}
-            </button>
-          </div>
-        `).join('');
-      }
-
-      if (data.bloat) {
-        document.getElementById('bloatList').innerHTML = data.bloat.map(b => `
-          <div class="list-row">
-            <div>
-              <h4 class="list-title">
-                ${b.title}
-                <span class="chip">${b.category}</span>
-                ${b.disabled ? '<span class="chip warn">Disabled</span>' : ''}
-              </h4>
-              <p class="list-desc">${b.detail}</p>
-            </div>
-            <button class="btn" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
-              onclick="togglePkg('${b.package}', ${!b.disabled})">
-              ${b.disabled ? 'Restore' : 'Disable'}
-            </button>
-          </div>
-        `).join('');
-      }
+      if (data.apps) { allApps = data.apps; renderApps(); }
+      if (data.bloat) { allBloat = data.bloat; renderBloat(); }
     }
 
     async function connectManualIp() {
@@ -685,12 +633,8 @@
         body: JSON.stringify({host})
       });
       const out = await res.json();
-      if (out.ok) {
-        showToast('Connected');
-        renderState(out.state);
-      } else {
-        showToast(out.error || 'Could not connect');
-      }
+      if (out.ok) { showToast('Connected'); toggleMenu(false); renderState(out.state); }
+      else showToast(out.error || 'Could not connect');
     }
 
     async function runSimpleSetup() {
@@ -736,29 +680,25 @@
     }
     (function initTouchpad() {
       const pad = document.getElementById('touchPad');
-      if (!pad) return;
-      let lx = 0, ly = 0, moved = false, lastSend = 0, accX = 0, accY = 0;
-      pad.addEventListener('touchstart', e => {
-        const t = e.touches[0];
-        lx = t.clientX; ly = t.clientY; moved = false;
-      }, {passive: true});
-      pad.addEventListener('touchmove', e => {
-        e.preventDefault();
-        const t = e.touches[0];
-        accX += (t.clientX - lx) * 2.2;
-        accY += (t.clientY - ly) * 2.2;
-        lx = t.clientX; ly = t.clientY;
-        if (Math.abs(accX) > 2 || Math.abs(accY) > 2) moved = true;
-        const now = Date.now();
-        if (now - lastSend > 28 && (Math.abs(accX) >= 1 || Math.abs(accY) >= 1)) {
-          sendPtr(`M ${accX.toFixed(1)} ${accY.toFixed(1)}`);
-          accX = 0; accY = 0; lastSend = now;
-        }
-      }, {passive: false});
-      pad.addEventListener('touchend', () => {
-        if (!moved) sendPtr('C');
-      });
-
+      if (pad) {
+        let lx = 0, ly = 0, moved = false, lastSend = 0, accX = 0, accY = 0;
+        pad.addEventListener('touchstart', e => {
+          const t = e.touches[0]; lx = t.clientX; ly = t.clientY; moved = false;
+        }, {passive: true});
+        pad.addEventListener('touchmove', e => {
+          e.preventDefault();
+          const t = e.touches[0];
+          accX += (t.clientX - lx) * 2.2; accY += (t.clientY - ly) * 2.2;
+          lx = t.clientX; ly = t.clientY;
+          if (Math.abs(accX) > 2 || Math.abs(accY) > 2) moved = true;
+          const now = Date.now();
+          if (now - lastSend > 28 && (Math.abs(accX) >= 1 || Math.abs(accY) >= 1)) {
+            sendPtr(`M ${accX.toFixed(1)} ${accY.toFixed(1)}`);
+            accX = 0; accY = 0; lastSend = now;
+          }
+        }, {passive: false});
+        pad.addEventListener('touchend', () => { if (!moved) sendPtr('C'); });
+      }
       const strip = document.getElementById('scrollStrip');
       if (strip) {
         let sy = 0, sLast = 0;
@@ -766,8 +706,7 @@
         strip.addEventListener('touchmove', e => {
           e.preventDefault();
           const curY = e.touches[0].clientY;
-          const dy = curY - sy;
-          sy = curY;
+          const dy = curY - sy; sy = curY;
           const now = Date.now();
           if (now - sLast > 55 && Math.abs(dy) > 2) {
             sendPtr(`S ${(-dy * 1.5).toFixed(1)}`);
@@ -787,6 +726,8 @@
     function installApp(app) { doAction('install_app', {app}); }
     function togglePkg(pkg, disable) { doAction('toggle_package', {package: pkg, disable}); }
 
+    renderApps();
+    renderBloat();
     refreshStatus(false);
   </script>
 </body>

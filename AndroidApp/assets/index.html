@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>MoBox</title>
   <style>
     :root {
@@ -20,131 +20,123 @@
       --radius: 14px;
     }
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
+    html, body {
       margin: 0;
       padding: 0;
+      height: 100dvh;
+      overflow: hidden;
       font-family: -apple-system, BlinkMacSystemFont, "Roboto", "Segoe UI", sans-serif;
       background: var(--bg);
       color: var(--text);
-      min-height: 100vh;
-      line-height: 1.5;
+      line-height: 1.45;
     }
-    .container {
-      max-width: 720px;
-      margin: 0 auto;
-      padding: 20px 16px 48px;
-    }
-    .top {
+    body { display: flex; flex-direction: column; }
+    .topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      margin-bottom: 16px;
+      gap: 10px;
+      padding: max(10px, env(safe-area-inset-top)) 16px 10px;
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
     }
-    .brand-title { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.4px; }
-    .brand-sub { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
-    .seg {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
+    .brand-title { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.3px; }
+    .brand-sub { margin: 1px 0 0; font-size: 12px; color: var(--muted); }
+    .icon-btn {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1px solid var(--border-hi);
       background: var(--surface);
-      padding: 4px;
-      border-radius: 11px;
-      border: 1px solid var(--border);
-      margin-bottom: 16px;
-    }
-    .seg button {
-      min-height: 46px;
-      border: none;
-      border-radius: 8px;
-      background: transparent;
-      color: var(--muted);
-      font-size: 14px;
-      font-weight: 600;
+      color: var(--text);
+      font-size: 18px;
       cursor: pointer;
     }
-    .seg button.active {
-      background: var(--surface-hi);
-      color: var(--text);
-      border: 1px solid var(--border-hi);
+    main {
+      flex: 1;
+      min-height: 0;
+      max-width: 720px;
+      width: 100%;
+      margin: 0 auto;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
     }
-    .seg button:focus, .btn:focus {
-      outline: 3px solid var(--gold);
-      outline-offset: 2px;
-    }
-    .scope-note {
-      font-size: 13px;
-      color: var(--muted);
-      margin: 0 0 12px;
+    .pane {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      overflow: hidden;
     }
     .card {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
-      padding: 18px;
-      margin-bottom: 14px;
+      padding: 15px;
     }
-    .hero-title { margin: 0; font-size: 22px; font-weight: 650; }
-    .hero-detail { margin: 6px 0 14px; font-size: 14px; color: var(--muted); }
+    .hero-title { margin: 0; font-size: 20px; font-weight: 650; }
+    .hero-detail { margin: 5px 0 10px; font-size: 13px; color: var(--muted); }
     .btn {
-      min-height: 48px;
-      padding: 11px 16px;
+      min-height: 46px;
+      padding: 10px 14px;
       border-radius: 10px;
       border: 1px solid var(--border-hi);
       background: var(--surface-hi);
       color: var(--text);
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 600;
       cursor: pointer;
       width: 100%;
       text-align: center;
     }
-    .btn-green { background: var(--green); color: #fff; border: none; font-size: 16px; }
+    .btn-green { background: var(--green); color: #fff; border: none; font-size: 15px; }
     .btn-primary { background: var(--vermilion); color: #fff; border: none; }
+    .btn:disabled { opacity: 0.45; cursor: default; }
     .btn-row {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
-      margin-top: 10px;
+      gap: 8px;
+      margin-top: 8px;
     }
-    @media (max-width: 480px) {
-      .btn-row { grid-template-columns: 1fr; }
+    .btn:focus, .icon-btn:focus, .bottom-nav button:focus {
+      outline: 3px solid var(--gold);
+      outline-offset: 2px;
     }
     .prog-track {
-      margin-top: 12px;
+      margin-top: 10px;
       height: 6px;
       border-radius: 3px;
       background: rgba(255,255,255,0.08);
       overflow: hidden;
     }
-    .prog-fill {
-      height: 100%;
-      width: 0%;
-      background: var(--green);
-      transition: width 0.25s ease;
-    }
+    .prog-fill { height: 100%; width: 0%; background: var(--green); transition: width 0.25s ease; }
     .kv-row {
       display: flex;
       justify-content: space-between;
-      padding: 7px 0;
-      border-bottom: 1px solid rgba(255,255,255,0.05);
-      font-size: 14px;
+      padding: 9px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      font-size: 13px;
+      gap: 10px;
     }
     .kv-row:last-child { border-bottom: none; }
     .kv-k { color: var(--muted); }
-    .kv-v { font-weight: 500; }
+    .kv-v { font-weight: 500; text-align: right; font-variant-numeric: tabular-nums; }
     .list-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 11px 0;
+      gap: 10px;
+      padding: 9px 0;
       border-bottom: 1px solid rgba(255,255,255,0.06);
     }
     .list-row:last-child { border-bottom: none; }
     .chip {
       font-size: 11px;
       font-weight: 600;
-      padding: 2px 8px;
+      padding: 2px 7px;
       border-radius: 999px;
       background: rgba(50, 184, 104, 0.16);
       color: #5CE092;
@@ -158,124 +150,224 @@
       background: var(--bg);
       color: var(--text);
       padding: 0 12px;
-      font-size: 15px;
-      margin: 8px 0 10px;
+      font-size: 16px;
+      margin: 6px 0 8px;
     }
-    .footer {
+    .pager {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: auto;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .pager button { width: auto; min-height: 40px; padding: 6px 14px; font-size: 13px; }
+    .pager span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bottom-nav {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+      padding: 6px 10px max(8px, env(safe-area-inset-bottom));
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .bottom-nav button {
+      min-height: 48px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .bottom-nav button.active {
+      background: var(--surface-hi);
+      color: var(--text);
+      border: 1px solid var(--border-hi);
+    }
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.55);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      z-index: 40;
+    }
+    .sheet {
+      width: 100%;
+      max-width: 720px;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      border-radius: 20px 20px 0 0;
+      padding: 16px 16px max(18px, env(safe-area-inset-bottom));
+    }
+    .footer-meta {
+      margin-top: auto;
       display: flex;
       justify-content: space-between;
       color: var(--faint);
-      font-size: 12px;
-      margin-top: 24px;
+      font-size: 10px;
+      opacity: 0.7;
     }
     .hidden { display: none !important; }
   </style>
 </head>
 <body>
-  <div class="container">
-    <div class="top">
-      <div>
-        <h1 class="brand-title">MoBox</h1>
-        <p class="brand-sub" id="subTitle">One-click Mi Box &amp; ZLT X28 setup for Android</p>
-      </div>
+  <header class="topbar">
+    <div style="min-width:0;">
+      <h1 class="brand-title">MoBox</h1>
+      <p class="brand-sub" id="subTitle">Mi Box &amp; ZLT X28 setup</p>
     </div>
+    <button class="icon-btn" type="button" aria-label="Device info" onclick="toggleInfo(true)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  </header>
 
-    <div class="seg">
-      <button class="active" id="tabSimple" onclick="setTab('simple')">Mi Box (Simple)</button>
-      <button id="tabZlt" onclick="setTab('zlt')">ZLT X28 Router</button>
-      <button id="tabAdv" onclick="setTab('adv')">Advanced (35)</button>
-    </div>
-
+  <main>
     <!-- 1. MI BOX SIMPLE TAB -->
-    <div id="viewSimple">
-      <p class="scope-note">
-        Automatically checks whether this device is 32-bit or 64-bit, downloads the matching apps, and programs TV Live channels.
-      </p>
-
+    <section id="viewSimple" class="pane">
       <div class="card">
         <h2 class="hero-title" id="heroTitle">Ready to set up</h2>
         <p class="hero-detail" id="heroDetail">
-          Tap once to install Hume Launcher, TV Live (with 2,200+ Worldwide &amp; Iran channels), SmartTube, TV Bro, SlamVision, MATVT mouse helper, and Aerial Views 4K Space &amp; Nature slideshow.
+          Installs Hume Launcher, TV Live, SmartTube, TV Bro, SlamVision, MATVT, and 4K Aerial Views.
         </p>
-        <button class="btn btn-green" id="btnSetup" onclick="startAllInOne()">
+        <button class="btn btn-green" id="btnSetup" type="button" onclick="startAllInOne()">
           Set Up Mi Box (All-in-One)
         </button>
         <div class="prog-track"><div class="prog-fill" id="progBar"></div></div>
-        <p id="progText" style="margin:8px 0 0; font-size:13px; color:var(--muted);">Ready.</p>
+        <p id="progText" style="margin:6px 0 0; font-size:13px; color:var(--muted);">Ready.</p>
       </div>
 
       <div class="card">
-        <h3 style="margin:0 0 8px; font-size:16px;">Quick TV Settings &amp; Channels</h3>
+        <h3 style="margin:0 0 6px; font-size:15px;">Quick TV Actions</h3>
         <div class="btn-row">
-          <button class="btn" onclick="programTvLive()">Program TV Live Channels</button>
-          <button class="btn" onclick="openSys('screensaver')">Pick 4K Space Screensaver</button>
-          <button class="btn" onclick="openSys('home')">Pick Hume Home Screen</button>
-          <button class="btn" onclick="openSys('bluetooth')">Pair Apple Magic Mouse</button>
+          <button class="btn" type="button" onclick="programTvLive()">TV Live Channels</button>
+          <button class="btn" type="button" onclick="openSys('screensaver')">4K Screensaver</button>
+          <button class="btn" type="button" onclick="openSys('home')">Hume Home</button>
+          <button class="btn" type="button" onclick="openSys('bluetooth')">Pair Mouse</button>
         </div>
       </div>
 
-      <div class="card">
-        <h3 style="margin:0 0 8px; font-size:16px;">This Android Device</h3>
-        <div id="devInfo"></div>
+      <div class="footer-meta">
+        <span>Made by Morad</span>
+        <span>MoBox v2.1.0</span>
       </div>
-    </div>
+    </section>
 
     <!-- 2. ZLT X28 ROUTER TAB -->
-    <div id="viewZlt" class="hidden">
-      <p class="scope-note">
-        Connect your Android phone to the ZLT X28 Wi-Fi (192.168.70.1), then tap below to fix the MCI / Irancell APN, enable Auto-Dial, and clear stuck band locks.
-      </p>
+    <section id="viewZlt" class="pane hidden">
       <div class="card">
         <h2 class="hero-title">ZLT X28 5G Router Fix</h2>
         <p class="hero-detail">
-          Fixes the broken empty Auto-APN bug (sets MCI mcinet as default), turns on Auto-Dial, and clears locked bands in one click.
+          Fixes the empty Auto-APN bug (MCI mcinet), turns on Auto-Dial, and clears locked bands at 192.168.70.1.
         </p>
-        <label style="font-size:13px; color:var(--muted);">Router admin password (default is admin):</label>
+        <label for="zltPass" style="font-size:13px; color:var(--muted);">Router admin password (default is admin):</label>
         <input type="text" class="input-box" id="zltPass" value="admin" />
-        <button class="btn btn-primary" onclick="runZltFix()">
+        <button class="btn btn-primary" type="button" onclick="runZltFix()">
           Fix My ZLT X28 Router Now
         </button>
-        <p id="zltResult" style="margin:10px 0 0; font-size:14px; color:var(--muted);"></p>
+        <p id="zltResult" style="margin:10px 0 0; font-size:13px; color:var(--muted);"></p>
       </div>
-    </div>
 
-    <!-- 3. ADVANCED TAB -->
-    <div id="viewAdv" class="hidden">
-      <p class="scope-note">Install individual apps or program a Mi Box over Wi-Fi from an Android phone.</p>
+      <div class="footer-meta">
+        <span>Made by Morad</span>
+        <span>MoBox v2.1.0</span>
+      </div>
+    </section>
 
+    <!-- 3. WI-FI TAB -->
+    <section id="viewWifi" class="pane hidden">
       <div class="card">
-        <h3 style="margin:0 0 6px; font-size:16px;">Program Mi Box TV Live from Phone over Wi-Fi</h3>
-        <p style="margin:0 0 8px; font-size:13px; color:var(--muted);">
-          If you are running MoBox on an Android phone, scan Wi-Fi for your Mi Box and program its TV Live channels remotely:
-        </p>
+        <h2 class="hero-title">Program Box over Wi-Fi</h2>
+        <p class="hero-detail">Scan Wi-Fi for your Mi Box and program its TV Live channels from this phone.</p>
         <input type="text" class="input-box" id="remoteIp" placeholder="Mi Box IP (or tap Scan Wi-Fi)" />
         <div class="btn-row">
-          <button class="btn" onclick="scanForBox()">Scan Wi-Fi for Mi Box</button>
-          <button class="btn btn-primary" onclick="programRemoteBox()">Program TV Live on Box</button>
+          <button class="btn" type="button" onclick="scanForBox()">Scan Wi-Fi</button>
+          <button class="btn btn-primary" type="button" onclick="programRemoteBox()">Program TV Live</button>
         </div>
         <p id="remoteMsg" style="margin:8px 0 0; font-size:13px; color:var(--muted);"></p>
       </div>
 
-      <div class="card">
-        <h3 style="margin:0 0 8px; font-size:16px;">Apps (Architecture-Matched)</h3>
-        <div id="appsList"></div>
+      <div class="footer-meta">
+        <span>Made by Morad</span>
+        <span>MoBox v2.1.0</span>
       </div>
-    </div>
+    </section>
 
-    <div class="footer">
-      <span>Made by Morad</span>
-      <span>MoBox v2.1.0 for Android</span>
+    <!-- 4. APPS TAB (PAGINATED) -->
+    <section id="viewApps" class="pane hidden">
+      <div class="card" style="flex:1; min-height:0; display:flex; flex-direction:column;">
+        <h2 style="margin:0 0 8px; font-size:16px;">Apps (Architecture-Matched)</h2>
+        <div id="appsList" style="flex:1; min-height:0;"></div>
+        <div class="pager" id="appsPager">
+          <button class="btn" id="appsPrev" type="button" onclick="appsPage--; renderApps();">Prev</button>
+          <span id="appsPageInfo">1 / 1</span>
+          <button class="btn" id="appsNext" type="button" onclick="appsPage++; renderApps();">Next</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="MoBox navigation">
+    <button class="active" id="tabSimple" type="button" onclick="setTab('simple')">Mi Box</button>
+    <button id="tabZlt" type="button" onclick="setTab('zlt')">Router</button>
+    <button id="tabWifi" type="button" onclick="setTab('wifi')">Wi-Fi</button>
+    <button id="tabApps" type="button" onclick="setTab('apps')">Apps</button>
+  </nav>
+
+  <!-- DEVICE INFO SHEET -->
+  <div id="infoSheet" class="sheet-backdrop hidden" onclick="if(event.target===this)toggleInfo(false)">
+    <div class="sheet" role="dialog" aria-label="This Android Device">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h2 style="margin:0; font-size:18px;">This Android Device</h2>
+        <button class="icon-btn" type="button" aria-label="Close" onclick="toggleInfo(false)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <div id="devInfo">
+        <div class="kv-row"><span class="kv-k">Status</span><span class="kv-v">Waiting for native status…</span></div>
+      </div>
     </div>
   </div>
 
   <script>
+    let allApps = [];
+    let appsPage = 0;
+    const APPS_PER_PAGE = 5;
+
     function setTab(t) {
-      document.getElementById('tabSimple').classList.toggle('active', t === 'simple');
-      document.getElementById('tabZlt').classList.toggle('active', t === 'zlt');
-      document.getElementById('tabAdv').classList.toggle('active', t === 'adv');
-      document.getElementById('viewSimple').classList.toggle('hidden', t !== 'simple');
-      document.getElementById('viewZlt').classList.toggle('hidden', t !== 'zlt');
-      document.getElementById('viewAdv').classList.toggle('hidden', t !== 'adv');
+      ['Simple', 'Zlt', 'Wifi', 'Apps'].forEach(n => {
+        const key = n.toLowerCase();
+        document.getElementById('tab' + n).classList.toggle('active', t === key);
+        document.getElementById('view' + n).classList.toggle('hidden', t !== key);
+      });
+    }
+
+    function toggleInfo(show) {
+      document.getElementById('infoSheet').classList.toggle('hidden', !show);
+    }
+
+    function renderApps() {
+      const total = Math.max(1, Math.ceil(allApps.length / APPS_PER_PAGE));
+      appsPage = Math.min(Math.max(0, appsPage), total - 1);
+      const slice = allApps.slice(appsPage * APPS_PER_PAGE, (appsPage + 1) * APPS_PER_PAGE);
+      document.getElementById('appsList').innerHTML = slice.length
+        ? slice.map(a => `
+          <div class="list-row">
+            <div style="min-width:0;">
+              <strong>${a.title}</strong>
+              ${a.installed ? '<span class="chip">Installed</span>' : ''}
+            </div>
+            <button class="btn" type="button" style="width:auto; min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
+              onclick="MoBoxNative.installSingleApp('${a.key}')">
+              ${a.installed ? 'Reinstall' : 'Install'}
+            </button>
+          </div>
+        `).join('')
+        : '<p style="font-size:13px; color:var(--muted);">No apps loaded yet.</p>';
+      document.getElementById('appsPageInfo').textContent = `${appsPage + 1} / ${total}`;
+      document.getElementById('appsPrev').disabled = appsPage === 0;
+      document.getElementById('appsNext').disabled = appsPage >= total - 1;
     }
 
     function refresh() {
@@ -300,39 +392,18 @@
       ).join('');
 
       if (st.apps) {
-        document.getElementById('appsList').innerHTML = st.apps.map(a => `
-          <div class="list-row">
-            <div>
-              <strong>${a.title}</strong>
-              ${a.installed ? '<span class="chip">Installed</span>' : ''}
-            </div>
-            <button class="btn" style="width:auto; min-height:38px; padding:6px 14px; font-size:13px;"
-              onclick="MoBoxNative.installSingleApp('${a.key}')">
-              ${a.installed ? 'Reinstall' : 'Install'}
-            </button>
-          </div>
-        `).join('');
+        allApps = st.apps;
+        renderApps();
       }
     }
 
-    function startAllInOne() {
-      if (typeof MoBoxNative !== 'undefined') {
-        MoBoxNative.runOneClickSetup();
-      }
-    }
-
+    function startAllInOne() { if (typeof MoBoxNative !== 'undefined') MoBoxNative.runOneClickSetup(); }
     function programTvLive() {
       if (typeof MoBoxNative !== 'undefined') {
         document.getElementById('progText').textContent = MoBoxNative.programTvLiveOnWifi('');
       }
     }
-
-    function openSys(which) {
-      if (typeof MoBoxNative !== 'undefined') {
-        MoBoxNative.openSystemScreen(which);
-      }
-    }
-
+    function openSys(which) { if (typeof MoBoxNative !== 'undefined') MoBoxNative.openSystemScreen(which); }
     function scanForBox() {
       if (typeof MoBoxNative !== 'undefined') {
         document.getElementById('remoteMsg').textContent = 'Scanning Wi-Fi for Mi Box…';
@@ -347,14 +418,12 @@
         }, 60);
       }
     }
-
     function programRemoteBox() {
       if (typeof MoBoxNative !== 'undefined') {
         const ip = document.getElementById('remoteIp').value;
         document.getElementById('remoteMsg').textContent = MoBoxNative.programTvLiveOnWifi(ip);
       }
     }
-
     function runZltFix() {
       if (typeof MoBoxNative !== 'undefined') {
         const pw = document.getElementById('zltPass').value;
@@ -365,6 +434,7 @@
       }
     }
 
+    renderApps();
     setInterval(refresh, 1000);
     refresh();
   </script>
