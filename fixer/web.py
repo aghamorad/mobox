@@ -280,6 +280,8 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
             self._send_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
         elif parsed.path == "/icon.png":
             self._send_file(ICON_PATH, "image/png")
+        elif parsed.path == "/benign-monster-octopus.png":
+            self._send_file(WEB_DIR / "benign-monster-octopus.png", "image/png")
         elif parsed.path == "/api/status":
             force = "scan=1" in (parsed.query or "")
             self._send_json(STATE.to_dict(force_scan=force))

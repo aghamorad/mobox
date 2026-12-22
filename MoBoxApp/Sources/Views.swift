@@ -88,9 +88,21 @@ struct RootView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text("Made by Morad")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        HStack(spacing: 3.5) {
+                            if let url = Bundle.main.url(forResource: "benign-monster-octopus", withExtension: "png"),
+                               let img = NSImage(contentsOf: url) {
+                                Image(nsImage: img)
+                                    .renderingMode(.template)
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .frame(height: 9)
+                            }
+                            Text("Made by Morad")
+                                .font(.system(size: 7.5, weight: .regular))
+                        }
+                        .foregroundStyle(.secondary)
+                        .opacity(0.32)
+                        .help("Benign Monster")
                         Spacer()
                         Button {
                             Task { await model.checkForUpdate() }

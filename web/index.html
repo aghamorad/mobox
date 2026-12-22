@@ -280,10 +280,13 @@
       margin-top: auto;
       display: flex;
       justify-content: space-between;
+      align-items: center;
       color: var(--faint);
       font-size: 10px;
       opacity: 0.7;
     }
+    .bm-sig { display: inline-flex; align-items: center; gap: 3.5px; font-size: 7.5px; font-weight: 400; opacity: 0.32; color: currentColor; }
+    .bm-octo { width: 10px; height: 9px; display: inline-block; flex: 0 0 auto; background-color: currentColor; -webkit-mask: url('/benign-monster-octopus.png') center/contain no-repeat; mask: url('/benign-monster-octopus.png') center/contain no-repeat; }
     .hidden { display: none !important; }
   </style>
 </head>
@@ -334,8 +337,8 @@
       </div>
 
       <div class="footer-meta">
-        <span>Made by Morad</span>
-        <span id="verFooter">MoBox v2.1.0</span>
+        <span class="bm-sig" title="Benign Monster"><span class="bm-octo" aria-hidden="true"></span><span>Made by Morad</span></span>
+        <span id="verFooter">MoBox v2.3.1</span>
       </div>
     </section>
 

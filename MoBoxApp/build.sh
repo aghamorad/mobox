@@ -25,6 +25,7 @@ cp -R "$ROOT/playlists" "$APP/Contents/Resources/engine/playlists"
 cp "$HERE/icon-preview.png" "$APP/Contents/Resources/engine/MoBoxIcon.png"
 
 cp "$HERE/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+cp "$HERE/Resources/benign-monster-octopus.png" "$APP/Contents/Resources/benign-monster-octopus.png"
 
 COMMIT="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
 BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -139,7 +139,8 @@ final class AppModel: ObservableObject {
         if serverProcess?.isRunning == true || Self.isPortOpen(UInt16(serverPort)) { return }
         let resURL = Bundle.main.resourceURL
         let bundledRoot = resURL?.appendingPathComponent("engine")
-        let devRoot = URL(fileURLWithPath: "/Users/Morad/C3PO/Tools/mibox-fixer")
+        let devRoot = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("C3PO/Tools/mibox-fixer")
         let engineRoot: URL
         if let bundledRoot, FileManager.default.fileExists(atPath: bundledRoot.appendingPathComponent("fixer/web.py").path) {
             engineRoot = bundledRoot
