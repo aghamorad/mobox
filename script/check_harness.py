@@ -82,6 +82,13 @@ def main() -> int:
         check("overscroll-behavior" in ui_txt, f"{rel} sets overscroll-behavior")
         check("prefers-reduced-motion" in ui_txt, f"{rel} honors prefers-reduced-motion")
 
+    check((ROOT / "web/benign-monster-octopus.png").is_file() and (ROOT / "MoBoxApp/Resources/benign-monster-octopus.png").is_file(),
+          "benign-monster-octopus.png bundled for web and macOS")
+    check("/benign-monster-octopus.png" in (ROOT / "fixer/web.py").read_text(encoding="utf-8"),
+          "fixer/web.py serves /benign-monster-octopus.png")
+    check("/Users/Morad/" not in (ROOT / "MoBoxApp/Sources/Model.swift").read_text(encoding="utf-8"),
+          "MoBoxApp Model.swift free of hardcoded user path")
+
     print(f"\nHarness check: {len(ERRORS)} failure(s).")
     return 1 if ERRORS else 0
 
