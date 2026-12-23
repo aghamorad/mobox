@@ -398,10 +398,49 @@ final class AppModel: ObservableObject {
                 update = .upToDate
                 return
             }
+            if let fallback = await checkUpdateViaRedirect() {
+                update = fallback
+                return
+            }
             update = .upToDate
         } catch {
+            if let fallback = await checkUpdateViaRedirect() {
+                update = fallback
+                return
+            }
             update = .failed("Offline")
         }
+    }
+
+    private func checkUpdateViaRedirect() async -> UpdateState? {
+        guard let latestPage = URL(string: "https://github.com/aghamorad/mobox/releases/latest") else { return nil }
+        var headReq = URLRequest(url: latestPage, timeoutInterval: 10)
+        headReq.httpMethod = "HEAD"
+        headReq.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
+        guard let (_, resp) = try? await URLSession.shared.data(for: headReq),
+              let http = resp as? HTTPURLResponse, (200...399).contains(http.statusCode),
+              let finalURL = http.url else { return nil }
+        let comps = finalURL.pathComponents
+        guard let idx = comps.firstIndex(of: "tag"), idx + 1 < comps.count else { return nil }
+        let rawTag = comps[idx + 1]
+        let latest = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
+        guard !latest.isEmpty else { return nil }
+        guard Self.isNewerVersion(latest, than: appVersion) else { return .upToDate }
+        guard let sumsURL = URL(string: "https://github.com/aghamorad/mobox/releases/download/\(rawTag)/SHA256SUMS.txt"),
+              let (sumsData, sumsResp) = try? await URLSession.shared.data(from: sumsURL),
+              let sHttp = sumsResp as? HTTPURLResponse, (200..<300).contains(sHttp.statusCode),
+              let sumsText = String(data: sumsData, encoding: .utf8) else { return nil }
+        for raw in sumsText.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n") {
+            let parts = raw.split(whereSeparator: { $0 == " " || $0 == "\t" })
+            guard parts.count >= 2 else { continue }
+            let fname = String(parts.last!).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
+            let low = fname.lowercased()
+            if low.hasSuffix(".zip") && low.contains("mac"),
+               let dl = URL(string: "https://github.com/aghamorad/mobox/releases/download/\(rawTag)/\(fname)") {
+                return .available(version: latest, summary: "MoBox v\(latest)", downloadURL: dl, assetName: fname, checksumsURL: sumsURL)
+            }
+        }
+        return nil
     }
 
     func installUpdate() async {
