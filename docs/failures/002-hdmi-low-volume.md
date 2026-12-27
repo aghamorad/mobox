@@ -12,4 +12,4 @@ Streaming video in TV Bro (and other apps on the Mi Box 4) sounded much quieter 
 - Unit tests: `test_firmware_report_detects_sleep_bug_and_low_audio`, `test_tune_sets_otp_zero_location_mode_and_max_volume`.
 
 ## Evidence
-Live `adb shell media volume --stream 3 --get` on `192.168.0.117:5555` returned `volume is 5 in range [0..15]`, fixed to `15 in range [0..15]` and verified persisted across reboot.
+Historical device result; the development preview has not been tested on physical hardware. Local device identifiers are intentionally omitted.

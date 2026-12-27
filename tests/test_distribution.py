@@ -44,3 +44,21 @@ class DistributionTests(unittest.TestCase):
         from fixer import __main__, gui
         with patch.object(sys,"argv",["mobox"]),patch.object(gui,"launch",return_value=0) as display:
             self.assertEqual(__main__.main(),0);display.assert_called_once()
+    def test_external_catalog_gate_covers_two_architectures_by_head_only(self):
+        from script.check_catalog_links import check
+        class Response:
+            status=200
+            def __init__(self,url):self.url=url
+            def geturl(self):return self.url
+            def __enter__(self):return self
+            def __exit__(self,*args):return False
+        methods=[]
+        def fixture(req,timeout):
+            methods.append(req.method); return Response(req.full_url)
+        n,errors=check(fixture)
+        self.assertEqual(errors,[]);self.assertGreater(n,12);self.assertEqual(set(methods),{"HEAD"})
+        self.assertEqual(len(methods),n)
+    def test_failed_catalog_links_block_binary_release(self):
+        from script.check_catalog_links import check
+        def unavailable(*a,**k):raise OSError()
+        n,errors=check(unavailable);self.assertEqual(n,0);self.assertTrue(errors)

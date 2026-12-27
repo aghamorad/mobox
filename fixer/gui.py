@@ -642,7 +642,7 @@ class MoBoxApp(ttk.Frame):
             text="Enter your Mi Box Wi-Fi IP address (find it in Settings → Network → Wi-Fi):",
             wraplength=360,
         ).pack(anchor="w")
-        ip_var = tk.StringVar(value="192.168.0.117")
+        ip_var = tk.StringVar(value="")
         entry = ttk.Entry(frm, textvariable=ip_var, width=28, font=("", 13))
         entry.pack(fill="x", pady=10)
         entry.focus_set()

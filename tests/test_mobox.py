@@ -13,7 +13,7 @@ from fixer.updater import REPO_NAME, UpdateStatus, get_local_commit
 class _FakeAdb(Adb):
     def __init__(self, installed=None):
         self.binary = "/fake/adb"
-        self.serial = "192.168.0.117:5555"
+        self.serial = "192.0.2.10:5555"
         self.server_port = None
         self._installed = set(installed or ())
         self.commands = []
@@ -139,8 +139,8 @@ class MoBoxTests(unittest.TestCase):
         self.assertIn("ACTION_HDMI_AUDIO_PLUG", src)
 
     def test_discovered_box_serial(self):
-        box = DiscoveredBox(ip="192.168.0.117", has_adb=True, has_remote_v2=True)
-        self.assertEqual(box.serial, "192.168.0.117:5555")
+        box = DiscoveredBox(ip="192.0.2.10", has_adb=True, has_remote_v2=True)
+        self.assertEqual(box.serial, "192.0.2.10:5555")
 
     def test_updater_local_commit(self):
         sha = get_local_commit()

@@ -15,4 +15,4 @@ Clicking "Pair Apple Magic Mouse" in MoBox did nothing on the Mi Box 4, and Mora
 - Drift check: `script/check_harness.py` checks `fixer/adb.py` never calls `android.settings.BLUETOOTH_SETTINGS`.
 
 ## Evidence
-Live verification on `192.168.0.117:5555` (`2026-12-02`): `cmd package resolve-activity -a android.settings.BLUETOOTH_SETTINGS` returned `No activity found`; `CONNECT_INPUT` resolved to `AddAccessoryActivity`; `MagicMousePairer` with `location_mode=3` returned `startDiscovery() -> true` and discovered 9 nearby BT devices.
+Historical device result; the development preview has not been tested on physical hardware. Local device identifiers are intentionally omitted.

@@ -15,4 +15,4 @@ After turning off the Samsung TV, the Mi Box 4 (`MIBOX4`, Android 9, `PI.3933`) 
 - Drift check: `script/check_harness.py` forbids `hpd_state` FileReader access in `KeepAwakeService.java`.
 
 ## Evidence
-Live verification on `192.168.0.117:5555` (`2026-12-02`): `KEYCODE_SLEEP` intercepted in `1ms` (`14:45:10.644` → `14:45:10.645`), `mWakefulness=Awake`, `Display Power: state=ON`, zero SELinux `avc: denied`, zero `<Image View On>` CEC messages.
+Historical device result; the development preview has not been tested on physical hardware. Local device identifiers are intentionally omitted.

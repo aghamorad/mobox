@@ -2,9 +2,9 @@
 
 Examples:
     python -m fixer --list
-    python -m fixer --host 192.168.1.45 --recommended --dry-run
-    python -m fixer --host 192.168.1.45 --recommended
-    python -m fixer --host 192.168.1.45 --restore-all
+    python -m fixer --host 192.0.2.10 --recommended --dry-run
+    python -m fixer --host 192.0.2.10 --recommended
+    python -m fixer --host 192.0.2.10 --restore-all
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Debloat, de-Google and re-app a Xiaomi Mi Box (or any Android TV box) over ADB.",
     )
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    p.add_argument("--host", help="Box IP address, e.g. 192.168.1.45")
+    p.add_argument("--host", help="Box IP address, e.g. 192.0.2.10")
     p.add_argument("--serial", help="Exact adb serial (overrides --host)")
     p.add_argument("--list", action="store_true", help="List what can be removed/installed, then exit.")
     p.add_argument("--dry-run", action="store_true", help="Show what would happen without changing anything.")
