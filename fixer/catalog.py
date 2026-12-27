@@ -188,20 +188,18 @@ APPS: list[AppItem] = [
         title="Hume launcher (Apple TV-style + 4K Wallpapers)",
         package="com.petrobot.hume",
         detail="Apple TV-inspired home screen with Liquid Glass dock and 4K photo wallpapers from /sdcard/Wallpapers.",
-        kind="url",
-        url="https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/HumeLauncher-MoBox.apk",
+        kind="installed",
         component="com.petrobot.hume/.MainActivity",
-        default=True,
+        default=False,
     ),
     AppItem(
         key="mobox",
         title="MoBox TV Companion (Auto-Wake, Audio & Magic Mouse)",
         package="com.morad.mobox",
         detail="Stops Amlogic deep-sleep coma via sync SCREEN_OFF guard, locks HDMI audio at 100% (15/15), and pairs AA-Battery Apple Magic Mouse with automatic PIN 0000.",
-        kind="url",
-        url="https://raw.githubusercontent.com/aghamorad/mobox/main/docs/downloads/MoBox.apk",
+        kind="installed",
         component="com.morad.mobox/.MainActivity",
-        default=True,
+        default=False,
     ),
     AppItem(
         key="smarttube",
@@ -381,20 +379,6 @@ APPS: list[AppItem] = [
         default=False,
     ),
     AppItem(
-        key="slamvision",
-        title="SlamVision (retro wrestling channels)",
-        package="com.slamvision.tv",
-        detail="Thin wrapper around ring-channel-tv.emergent.host: 24/7 NJPW/WCW/WWF "
-               "and territory-era channels streamed from the Internet Archive, with a "
-               "Prevue-style guide. Nothing else on the box does this.",
-        kind="github",
-        repo="jhatren927-ai/slamvision-tv",
-        version="v1.4.0",
-        asset="SlamVision.apk",
-        component="com.slamvision.tv/.MainActivity",
-        default=False,
-    ),
-    AppItem(
         key="matvt",
         title="MATVT (Mouse Toggle & Scroll Helper)",
         package="io.github.virresh.matvt",
@@ -420,59 +404,6 @@ APPS: list[AppItem] = [
         component="com.neilturner.aerialviews/.ui.MainActivity",
         default=False,
     ),
-    AppItem(
-        key="microg_re",
-        title="Morphe MicroG-RE (Sign-in helper for Morphe/ReVanced)",
-        package="app.revanced.android.gms",
-        detail="Required Google sign-in bridge for YouTube Music Morphe and ReVanced apps.",
-        kind="github",
-        repo="MorpheApp/MicroG-RE",
-        version="7.3.1",
-        arch_assets={
-            "armeabi-v7a": "microg-7.3.1-icon-armeabi-v7a.apk",
-            "arm64-v8a": "microg-7.3.1-icon-arm64-v8a.apk",
-            "universal": "microg-7.3.1.apk",
-        },
-        component="app.revanced.android.gms/org.microg.gms.ui.SettingsActivity",
-        default=False,
-    ),
-    AppItem(
-        key="ytmusic_morphe",
-        title="YouTube Music Morphe (Ad-Free Music)",
-        package="app.revanced.android.apps.youtube.music",
-        detail="Ad-free YouTube Music patched with Morphe (install Morphe MicroG-RE first).",
-        kind="github",
-        repo="FiorenMas/Revanced-And-Revanced-Extended-Non-Root",
-        version="all",
-        arch_assets={
-            "armeabi-v7a": "youtube-music-armeabi-v7a-morphe.apk",
-            "arm64-v8a": "youtube-music-arm64-v8a-morphe.apk",
-        },
-        default=False,
-    ),
-    AppItem(
-        key="twitter_piko",
-        title="X / Twitter Piko (Ad-Free ReVanced)",
-        package="com.twitter.android",
-        detail="Ad-free X (Twitter) patched with Piko/ReVanced (best used with Air Mouse / Pointer).",
-        kind="github",
-        repo="FiorenMas/Revanced-And-Revanced-Extended-Non-Root",
-        version="all",
-        asset="twitter-stable-piko.apk",
-        component="com.twitter.android/.StartActivity",
-        default=False,
-    ),
-    AppItem(
-        key="twitch_revanced",
-        title="Twitch ReVanced (Ad-Free)",
-        package="tv.twitch.android.app",
-        detail="Ad-free Twitch streams patched with ReVanced.",
-        kind="github",
-        repo="FiorenMas/Revanced-And-Revanced-Extended-Non-Root",
-        version="all",
-        asset="twitch-revanced.apk",
-        default=False,
-    ),
 ]
 
 APPS_BY_KEY = {a.key: a for a in APPS}
@@ -487,11 +418,3 @@ ANIMATION_KEYS = [
     "transition_animation_scale",
     "animator_duration_scale",
 ]
-
-IPTV_PLAYLISTS = {
-    "All channels": "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8",
-    "All channels (iptv-org)": "https://iptv-org.github.io/iptv/index.m3u",
-    "Iran": "https://iptv-org.github.io/iptv/countries/ir.m3u",
-    "Persian (by language)": "https://iptv-org.github.io/iptv/languages/fas.m3u",
-    "English (by language)": "https://iptv-org.github.io/iptv/languages/eng.m3u",
-}

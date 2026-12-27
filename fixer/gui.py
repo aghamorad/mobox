@@ -57,7 +57,7 @@ class MoBoxApp(ttk.Frame):
         self._build_footer()
 
         self.after(100, self._drain)
-        self.after(250, self.auto_discover_and_connect)
+        # Discovery needs an explicit click; launching the GUI is passive.
         self.after(800, self._check_updates_async)
 
     # ------------------------------------------------------------------ styles
@@ -194,7 +194,7 @@ class MoBoxApp(ttk.Frame):
             card2,
             text=(
                 "One safe click sets up everything on your Mi Box:\n"
-                "  • Clean Apple TV-style home screen (Hume), Live TV, Ad-free YouTube, Browser & SlamVision\n"
+                "  • Existing Hume home screen, TV player (no channels included), YouTube and browser\n"
                 "  • 4K Outer Space & Nature Slideshow (Aerial Views) after 5 minutes of idle time\n"
                 "  • Fixes TV-remote auto-wake so turning on your TV always finds the Mi Box awake\n"
                 "  • Turns on the Mouse & Scroll Helper (MATVT) — and keeps all your existing apps safe"
@@ -399,7 +399,7 @@ class MoBoxApp(ttk.Frame):
         self.var_home_choice = tk.StringVar(value="hume")
         self.var_recs = tk.BooleanVar(value=False)
         self.var_iptv = tk.BooleanVar(value=False)
-        self.var_playlist = tk.StringVar(value="All channels")
+        self.var_playlist = tk.StringVar(value="")
         self.var_wallpaper = tk.StringVar(value="")
 
         ttk.Checkbutton(
@@ -434,13 +434,13 @@ class MoBoxApp(ttk.Frame):
         ip_row = ttk.Frame(self.tab_tune)
         ip_row.pack(fill="x", pady=(8, 3))
         ttk.Checkbutton(ip_row, text="Push M3U playlist to /sdcard/Download:", variable=self.var_iptv).pack(side="left")
-        ttk.Combobox(
-            ip_row,
-            textvariable=self.var_playlist,
-            values=list(catalog.IPTV_PLAYLISTS.keys()),
-            state="readonly",
-            width=26,
-        ).pack(side="left", padx=8)
+        ttk.Entry(ip_row, textvariable=self.var_playlist, width=26).pack(side="left", padx=8)
+        def select_playlist():
+            path = filedialog.askopenfilename(filetypes=[("Playlist", "*.m3u *.m3u8")])
+            if path:
+                self.var_playlist.set(path)
+                self.var_iptv.set(True)
+        ttk.Button(ip_row, text="Choose local file…", command=select_playlist).pack(side="left")
 
         wp_row = ttk.Frame(self.tab_tune)
         wp_row.pack(fill="x", pady=4)
@@ -727,9 +727,7 @@ class MoBoxApp(ttk.Frame):
             clear_recommendations=self.var_recs.get(),
             set_home=False,
             push_iptv=self.var_iptv.get(),
-            iptv_playlist=catalog.IPTV_PLAYLISTS.get(
-                self.var_playlist.get(), catalog.IPTV_PLAYLISTS["All channels"]
-            ),
+            iptv_playlist=self.var_playlist.get(),
             wallpaper=Path(self.var_wallpaper.get()) if self.var_wallpaper.get().strip() else None,
         )
         home_choice = self.var_home_choice.get() if self.var_home.get() else ""

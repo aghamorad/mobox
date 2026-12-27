@@ -7,22 +7,31 @@ cd "$(dirname "$0")"
 HERE="$PWD"
 ROOT="$(cd .. && pwd)"
 
-# Locate Android SDK build tools & android.jar
-if [ -x "$HOME/.cache/android-sdk/android-14/aapt2" ]; then
-    BT_DIR="$HOME/.cache/android-sdk/android-14"
-    ANDROID_JAR="$HOME/.cache/android-sdk/android-34/android.jar"
-elif [ -x "/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/build-tools/34.0.0/aapt2" ]; then
-    BT_DIR="/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/build-tools/34.0.0"
-    ANDROID_JAR="/Volumes/SANDISK-MO/AI Work/Projects/Genius - Iranian Edition/Android/sdk/platforms/android-34/android.jar"
-else
-    echo "ERROR: Android SDK build-tools (aapt2/d8/apksigner) not found." >&2
-    exit 1
+# Never write into docs/downloads or silently create a release signing identity.
+# Use an explicit NEW output directory. Refuse even a previously empty one.
+umask 077
+if [[ $# != 2 || ( "$1" != "--unsigned" && "$1" != "--signed" ) ]]; then
+    echo "Usage: $0 --unsigned|--signed /absolute/new-output-directory" >&2; exit 2
+fi
+mode="$1"; OUT="$2"
+[[ "$OUT" == /* && ! -e "$OUT" && ! -L "$OUT" ]] || { echo "Output must be a new absolute directory" >&2; exit 2; }
+if [[ "$mode" == --signed ]]; then
+    : "${MOBOX_KEYSTORE:?Signing requires an explicitly provided existing keystore}"
+    : "${MOBOX_KEY_ALIAS:?Missing signing alias}" "${MOBOX_STORE_PASSWORD:?Missing store password}" "${MOBOX_KEY_PASSWORD:?Missing key password}"
+    [[ -f "$MOBOX_KEYSTORE" ]] || { echo "Keystore not found" >&2; exit 2; }
 fi
 
-AAPT2="$BT_DIR/aapt2"
-D8="$BT_DIR/d8"
-ZIPALIGN="$BT_DIR/zipalign"
-APKSIGNER="$BT_DIR/apksigner"
+# Explicit toolchain overrides support clean, isolated builds.
+BT_DIR="${MOBOX_BUILD_TOOLS:-}"
+ANDROID_JAR="${MOBOX_ANDROID_JAR:-}"
+if [[ -z "$BT_DIR" && -x "$HOME/.cache/android-sdk/android-14/aapt2" ]]; then
+    BT_DIR="$HOME/.cache/android-sdk/android-14"; ANDROID_JAR="$HOME/.cache/android-sdk/android-34/android.jar"
+elif [[ -z "$BT_DIR" ]]; then
+    sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+    BT_DIR="$sdk/build-tools/34.0.0"; ANDROID_JAR="$sdk/platforms/android-34/android.jar"
+fi
+[[ -x "$BT_DIR/aapt2" && -f "$ANDROID_JAR" ]] || { echo "Provide compatible Android build-tools and android.jar." >&2; exit 1; }
+AAPT2="$BT_DIR/aapt2"; D8="$BT_DIR/d8"; ZIPALIGN="$BT_DIR/zipalign"; APKSIGNER="$BT_DIR/apksigner"
 
 # Prefer JDK 17 so d8 never hits JDK 25+ NestHost issues
 if [ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then
@@ -33,45 +42,15 @@ elif [ -d "/Library/Java/JavaVirtualMachines/temurin-17.jdk/Contents/Home" ]; th
     export PATH="$JAVA_HOME/bin:$PATH"
 fi
 
-BUILD="$HERE/.build"
-rm -rf "$BUILD"
-mkdir -p "$BUILD/gen" "$BUILD/classes" "$BUILD/dex" "$HERE/res/drawable" "$ROOT/docs/downloads" "$HOME/.cache/android-sdk"
-
-# 1. Copy our Paul Rand + Liquid Glass icon (if iconset exists) and generate the 320x180 Android TV Leanback banner
-if [ -f "$ROOT/MoBoxApp/Resources/AppIcon.iconset/icon_128x128@2x.png" ]; then
-    cp "$ROOT/MoBoxApp/Resources/AppIcon.iconset/icon_128x128@2x.png" "$HERE/res/drawable/ic_launcher.png"
-fi
-python3 -c '
-import struct, zlib
-W, H = 320, 180
-rows = []
-for y in range(H):
-    row = []
-    for x in range(W):
-        c = (20, 25, 38)
-        if 20 <= x <= 140 and 30 <= y <= 150:
-            c = (234, 74, 40)
-            if 36 <= x <= 124 and 46 <= y <= 134:
-                c = (18, 36, 64)
-        elif 165 <= x <= 285 and 76 <= y <= 104:
-            c = (244, 184, 12)
-        row.append(c)
-    rows.append(row)
-raw = b"".join(b"\x00" + bytes(v for px in r for v in px) for r in rows)
-def chunk(t, d):
-    b = t + d
-    return struct.pack(">I", len(d)) + b + struct.pack(">I", zlib.crc32(b) & 0xffffffff)
-ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
-with open("res/drawable/tv_banner.png", "wb") as f:
-    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
-'
-
+BUILD="$(mktemp -d "${TMPDIR:-/tmp}/mobox-apk.XXXXXX")"
+trap 'rm -rf -- "$BUILD"' EXIT
+mkdir "$BUILD/gen" "$BUILD/classes" "$BUILD/dex"
+# Build from committed launcher/banner resources, without regenerating or modifying project files.
 # 2. Compile resources with aapt2
 "$AAPT2" compile --dir "$HERE/res" -o "$BUILD/res.zip"
 "$AAPT2" link \
     -I "$ANDROID_JAR" \
     --manifest "$HERE/AndroidManifest.xml" \
-    -A "$HERE/assets" \
     -o "$BUILD/unaligned.apk" \
     --java "$BUILD/gen" \
     "$BUILD/res.zip"
@@ -80,12 +59,7 @@ with open("res/drawable/tv_banner.png", "wb") as f:
 javac --release 11 \
     -cp "$ANDROID_JAR" \
     -d "$BUILD/classes" \
-    "$HERE/src/com/morad/mobox/MainActivity.java" \
-    "$HERE/src/com/morad/mobox/PointerService.java" \
-    "$HERE/src/com/morad/mobox/CursorView.java" \
-    "$HERE/src/com/morad/mobox/KeepAwakeService.java" \
-    "$HERE/src/com/morad/mobox/BootReceiver.java" \
-    "$HERE/src/com/morad/mobox/MagicMousePairer.java" \
+    "$HERE"/src/com/morad/mobox/*.java \
     "$BUILD/gen/com/morad/mobox/R.java"
 
 # 4. Package classes.jar and convert to classes.dex with d8
@@ -98,25 +72,17 @@ jar cf "$BUILD/classes.jar" -C "$BUILD/classes" .
 # 6. Align and sign the APK
 "$ZIPALIGN" -f 4 "$BUILD/unaligned.apk" "$BUILD/aligned.apk"
 
-KEYSTORE="$HOME/.cache/android-sdk/mobox-release.jks"
-if [ ! -f "$KEYSTORE" ]; then
-    keytool -genkeypair \
-        -keystore "$KEYSTORE" \
-        -storepass mobox123 \
-        -keypass mobox123 \
-        -alias mobox \
-        -keyalg RSA \
-        -keysize 2048 \
-        -validity 10000 \
-        -dname "CN=Morad, O=MoBox, C=US" >/dev/null 2>&1
+if [[ "$mode" == --signed ]]; then
+    artifact="MoBox.apk"
+    "$APKSIGNER" sign --ks "$MOBOX_KEYSTORE" --ks-key-alias "$MOBOX_KEY_ALIAS" \
+        --ks-pass env:MOBOX_STORE_PASSWORD --key-pass env:MOBOX_KEY_PASSWORD \
+        --out "$BUILD/$artifact" "$BUILD/aligned.apk"
+    "$APKSIGNER" verify "$BUILD/$artifact"
+else
+    artifact="MoBox-unsigned.apk"
+    mv "$BUILD/aligned.apk" "$BUILD/$artifact"
 fi
-
-OUT_APK="$ROOT/docs/downloads/MoBox.apk"
-"$APKSIGNER" sign \
-    --ks "$KEYSTORE" \
-    --ks-pass pass:mobox123 \
-    --key-pass pass:mobox123 \
-    --out "$OUT_APK" \
-    "$BUILD/aligned.apk"
-
-ls -lh "$OUT_APK"
+# Reserve a unique destination before publishing; never replace existing output or source.
+mkdir -m 700 -- "$OUT"
+mv "$BUILD/$artifact" "$OUT/$artifact"
+ls -lh "$OUT/$artifact"

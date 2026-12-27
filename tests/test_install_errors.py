@@ -1,31 +1,13 @@
 """The failure messages a user actually sees when an install is refused."""
 
 import unittest
+from unittest.mock import Mock, patch
+from tempfile import TemporaryDirectory
+from fixer.tasks import Fixer
 from pathlib import Path
 
 from fixer import catalog
 from fixer.adb import PLAY_PROTECT_HINT, Adb, explain_install_failure
-
-
-class FakeAdb(Adb):
-    """An Adb that records the shell commands instead of running them."""
-
-    def __init__(self, verifier_before: str, install_result=(True, "Success")):
-        self.binary = "adb"
-        self.serial = "test:5555"
-        self.commands: list[str] = []
-        self._verifier_before = verifier_before
-        self._install_result = install_result
-
-    def shell(self, command: str, *, timeout: int = 60, check: bool = False) -> str:
-        self.commands.append(command)
-        if command.startswith("settings get global"):
-            return self._verifier_before
-        return ""
-
-    def install(self, apk, *, reinstall=True, downgrade=True):
-        self.commands.append(f"install {apk}")
-        return self._install_result
 
 
 class InstallFailureMessages(unittest.TestCase):
@@ -37,9 +19,9 @@ class InstallFailureMessages(unittest.TestCase):
         )
         message = explain_install_failure(raw)
         self.assertEqual(message, PLAY_PROTECT_HINT)
-        # The hint has to name the cause and at least one way past it.
+        # A refusal is actionable without disabling the platform verifier.
         self.assertIn("Play Protect", message)
-        self.assertIn("package_verifier_enable", message)
+        self.assertIn("Keep protection on", message)
 
     def test_signing_mismatch_is_explained(self):
         message = explain_install_failure("Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE]")
@@ -72,39 +54,18 @@ class SelfUpdatingApps(unittest.TestCase):
                     self.assertTrue(app.package)
 
 
-class VerifierWorkaround(unittest.TestCase):
-    APK = Path("/tmp/tvbro.apk")
-
-    def test_verifier_is_turned_off_for_the_install_and_back_on_after(self):
-        adb = FakeAdb(verifier_before="1")
-        ok, _ = adb.install_past_play_protect(self.APK)
-        self.assertTrue(ok)
-        self.assertEqual(
-            adb.commands,
-            [
-                "settings get global package_verifier_enable",
-                "settings put global package_verifier_enable 0",
-                f"install {self.APK}",
-                "settings put global package_verifier_enable 1",
-            ],
-        )
-
-    def test_a_failed_install_still_restores_the_verifier(self):
-        adb = FakeAdb(verifier_before="1", install_result=(False, "blocked"))
-        ok, message = adb.install_past_play_protect(self.APK)
-        self.assertFalse(ok)
-        self.assertEqual(message, "blocked")
-        self.assertEqual(adb.commands[-1], "settings put global package_verifier_enable 1")
-
-    def test_an_unset_verifier_defaults_back_to_enabled(self):
-        adb = FakeAdb(verifier_before="null")
-        adb.install_past_play_protect(self.APK)
-        self.assertEqual(adb.commands[-1], "settings put global package_verifier_enable 1")
-
-    def test_a_verifier_that_was_already_off_stays_off(self):
-        adb = FakeAdb(verifier_before="0")
-        adb.install_past_play_protect(self.APK)
-        self.assertEqual(adb.commands[-1], "settings put global package_verifier_enable 0")
+class RefusedInstall(unittest.TestCase):
+    def test_refusal_is_final_and_leaves_device_protections_untouched(self):
+        adb = Mock(spec=Adb)
+        adb.abis.return_value = ["armeabi-v7a"]
+        adb.install.return_value = (False, PLAY_PROTECT_HINT)
+        with TemporaryDirectory() as d:
+            apk = Path(d) / "fixture.apk"
+            apk.write_bytes(b"fixture")
+            with patch("fixer.tasks.fetch_apk", return_value=apk):
+                results = Fixer(adb, Path(d)).do_install(["tvbro"])
+        self.assertFalse(results[0].ok)
+        self.assertEqual([c[0] for c in adb.method_calls], ["abis", "install"])
 
 
 if __name__ == "__main__":

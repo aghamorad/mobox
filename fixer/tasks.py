@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Optional
 
 from . import catalog
-from .adb import PLAY_PROTECT_HINT, Adb
+from .adb import Adb
 from .downloader import fetch_apk, human_size
 
 
@@ -28,7 +28,7 @@ class Plan:
     clear_recommendations: bool = True
     push_iptv: bool = False
     wallpaper: Optional[Path] = None
-    iptv_playlist: str = catalog.IPTV_PLAYLISTS["All channels"]
+    iptv_playlist: str = ""
 
 
 Reporter = Callable[[str], None]
@@ -86,6 +86,10 @@ class Fixer:
             if not app:
                 results.append(Result(False, f"{key}: unknown app"))
                 continue
+            if app.kind == "installed":
+                present = self.adb.is_installed(app.package)
+                results.append(Result(present, f"{app.title}: already installed" if present else f"{app.title}: install separately from a trusted source; not bundled"))
+                continue
             self.report(f"--- {app.title}")
             try:
                 def prog(done: int, total: int) -> None:
@@ -100,11 +104,6 @@ class Fixer:
 
             self.report(f"    got {apk.name} ({human_size(apk.stat().st_size)})")
             ok, detail = self.adb.install(apk)
-            if not ok and detail == PLAY_PROTECT_HINT:
-                # Play Protect refused it before the installer read the file.
-                # Retry once with the verifier off, then put the setting back.
-                self.report("note   Play Protect refused it; retrying with the verifier off")
-                ok, detail = self.adb.install_past_play_protect(apk)
             if ok:
                 self.report(f"ok     installed {app.title}")
                 if app.self_updates:
@@ -198,21 +197,13 @@ class Fixer:
     # ------------------------------------------------------------------ extras
 
     def do_push_iptv(self, plan: Plan) -> Result:
-        from .downloader import download
-
-        dest = self.cache / "iptv-org.m3u"
+        from .local_playlist import push_local_playlist
         try:
-            download(plan.iptv_playlist, dest)
-        except Exception as exc:  # noqa: BLE001
-            self.report(f"FAIL   playlist download: {exc}")
+            ok, remote = push_local_playlist(plan.iptv_playlist, self.adb.push)
+            return Result(ok, remote if ok else "TV did not confirm the playlist transfer")
+        except (ValueError, OSError) as exc:
+            self.report(f"Playlist not sent: {exc}")
             return Result(False, str(exc))
-        remote = "/sdcard/Download/iptv-org.m3u"
-        ok = self.adb.push(dest, remote)
-        self.report(
-            ("ok     " if ok else "FAIL   ")
-            + f"playlist -> {remote} ({human_size(dest.stat().st_size)})"
-        )
-        return Result(ok, remote)
 
     def do_push_wallpaper(self, path: Path) -> Result:
         path = Path(path)
@@ -257,7 +248,6 @@ class Fixer:
         "mobox",
         "tvbro",
         "mytv",
-        "slamvision",
         "smarttube",
         "matvt",
         "aerialviews",
@@ -324,86 +314,11 @@ class Fixer:
 
         # 4. Set Hume Apple TV-style home screen + grant wallpaper storage permission
         step(4, "Setting your clean Apple TV-style home screen (Hume + 4K Wallpapers)")
-        self.adb.shell_ok("pm grant com.petrobot.hume android.permission.READ_EXTERNAL_STORAGE")
-        results.append(self.do_set_home("hume"))
+        if self.adb.is_installed("com.petrobot.hume"):
+            self.adb.shell_ok("pm grant com.petrobot.hume android.permission.READ_EXTERNAL_STORAGE")
+            results.append(self.do_set_home("hume"))
 
-        # 5. Refresh Live TV playlist if TV Live's local panel is reachable
-        step(5, "Checking Live TV channels (Top Picks + Worldwide)")
-        try:
-            from urllib.request import Request, urlopen
-            import json
-            import os
-            import time
-
-            rc, port_str, _ = self.adb.run(["forward", "tcp:0", "tcp:10591"], timeout=10)
-            if rc == 0 and port_str.strip().isdigit():
-                local_port = int(port_str.strip())
-                try:
-                    url = f"http://127.0.0.1:{local_port}/api/configs"
-                    with urlopen(Request(url), timeout=4) as resp:
-                        cfg = json.load(resp)
-                    playlist = (
-                        "https://raw.githubusercontent.com/aghamorad/mobox/main/playlists/world.m3u"
-                    )
-                    sources = cfg.get("iptvSourceList", {}).get("value", [])
-                    idx = next((i for i, s in enumerate(sources) if s.get("url") == playlist), None)
-                    if idx is None:
-                        sources.append({
-                            "name": "Top Picks + Worldwide",
-                            "url": playlist,
-                            "sourceType": 0,
-                            "mac": None,
-                            "userName": None,
-                            "password": None,
-                            "format": None,
-                            "transformJs": None,
-                            "httpUserAgent": None,
-                            "httpProxy": None,
-                        })
-                        idx = len(sources) - 1
-                    cfg["iptvSourceCurrentIdx"] = idx
-                    cfg["appStartupScreen"] = "Channels"
-                    # Private backup before writing
-                    self.cache.mkdir(parents=True, exist_ok=True)
-                    bak = self.cache / f"mytv-backup-{int(time.time())}.json"
-                    fd = os.open(bak, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                    with os.fdopen(fd, "w") as out:
-                        json.dump(cfg, out, ensure_ascii=False, indent=2)
-                    req = Request(
-                        url,
-                        data=json.dumps(cfg).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                    )
-                    with urlopen(req, timeout=6) as resp:
-                        res = json.load(resp)
-                    # MyTV resets iptvSourceCurrentIdx to -1 whenever iptvSourceList changes;
-                    # re-fetch and POST a second time to lock in the active source index.
-                    with urlopen(Request(url), timeout=4) as resp:
-                        cfg2 = json.load(resp)
-                    cfg2["iptvSourceCurrentIdx"] = idx
-                    req2 = Request(
-                        url,
-                        data=json.dumps(cfg2).encode("utf-8"),
-                        headers={"Content-Type": "application/json"},
-                    )
-                    with urlopen(req2, timeout=6) as resp:
-                        res = json.load(resp)
-                    ok = res.get("code") == 0
-                    self.report(
-                        "ok     TV Live set to Top Picks + Worldwide"
-                        if ok
-                        else "note   TV Live will finish setup after you open it once on the TV"
-                    )
-                    results.append(Result(True, "TV Live playlist checked"))
-                finally:
-                    self.adb.run(["forward", "--remove", f"tcp:{local_port}"], timeout=10)
-            else:
-                self.report("note   open TV Live once on the TV to finish channel setup")
-                results.append(Result(True, "TV Live pending first launch"))
-        except Exception:  # noqa: BLE001 - non-fatal if TV Live hasn't opened yet
-            self.report("note   open TV Live once on the TV to finish channel setup")
-            results.append(Result(True, "TV Live pending first launch"))
-
+        step(5, "Channel lists are optional; no list was installed or changed.")
         return results
 
 

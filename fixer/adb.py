@@ -26,16 +26,9 @@ class AdbError(RuntimeError):
 # every app this tool installs. The failure looks alarming and says nothing
 # useful, so it is worth spelling out what to do about it.
 PLAY_PROTECT_HINT = (
-    "Play Protect blocked this install (INSTALL_FAILED_VERIFICATION_FAILURE). "
-    "The APK is not the problem -- Play Protect flags any app it does not know. "
-    "Allow it on the box (Play Store > your profile > Play Protect > settings, "
-    "turn scanning off) and install again, or turn the verifier off for the "
-    "install over adb: adb shell settings put global package_verifier_enable 0"
+    "Android Play Protect refused this installation. MoBox has stopped. "
+    "Keep protection on and check the publisher or use the official store."
 )
-
-# The verifier setting is global and permanent, so leaving it off would quietly
-# weaken every later install on the box. Remember what it was and put it back.
-VERIFIER_SETTING = "package_verifier_enable"
 
 
 def explain_install_failure(text: str) -> str:
@@ -146,7 +139,10 @@ class Adb:
     ):
         args = [str(a) for a in args]
         cmd = self._base() + args
-        proc = self._run_with_recovery(cmd, args, timeout)
+        # The box may have acted before transport failed. Never replay a command
+        # on an ambiguous reply; reconnect and review explicitly.
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              timeout=timeout, env=self._env())
         if binary_out:
             out = proc.stdout
         else:
@@ -156,70 +152,16 @@ class Adb:
             raise AdbError(err or f"adb {' '.join(args)} failed")
         return proc.returncode, out, err
 
-    # Wi-Fi adb drops out for a second or two fairly often on these boxes.
-    # When that happens we transparently reconnect and replay the command,
-    # so a one-second blip does not turn into a failed install.
-    _TRANSIENT = (
-        "device offline",
-        "device not found",
-        "no devices/emulators found",
-        "connection closed",
-        "connection reset",
-        "cannot connect to daemon",
-        "adb: closed",
-    )
-
-    def _run_with_recovery(self, cmd: list[str], args: list[str], timeout: int):
-        attempts = 4 if not self._is_session_command(args) else 1
-        last = None
-        for attempt in range(attempts):
-            last = subprocess.run(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                timeout=timeout,
-                env=self._env(),
-            )
-            blob = (last.stdout + last.stderr).decode("utf-8", "replace").lower()
-            if not any(t in blob for t in self._TRANSIENT):
-                return last
-            if attempt == attempts - 1:
-                break
-            self._reconnect()
-        return last
-
-    @staticmethod
-    def _is_session_command(args: list[str]) -> bool:
-        """Commands that manage the connection itself must not be retried."""
-        return bool(args) and args[0] in {
-            "connect", "disconnect", "kill-server", "start-server", "devices",
-        }
-
-    def _reconnect(self) -> None:
-        if self.serial and ":" in self.serial:
-            host = self.serial
-            subprocess.run(
-                [self.binary, "disconnect", host],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15,
-                env=self._env(),
-            )
-            subprocess.run(
-                [self.binary, "connect", host],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
-                env=self._env(),
-            )
-        time.sleep(1.0)
-
     def shell(self, command: str, *, timeout: int = 60, check: bool = False) -> str:
         rc, out, err = self.run(["shell", command], timeout=timeout)
-        if check and rc != 0 and not out.strip():
-            raise AdbError(err or f"shell failed: {command}")
+        if check and rc != 0:
+            raise AdbError(err.strip() or out.strip() or "Device command failed.")
         return out
 
     def shell_ok(self, command: str, *, timeout: int = 60) -> bool:
         """True when the command's own output/exit status indicates success."""
         try:
-            out = self.shell(command, timeout=timeout)
+            out = self.shell(command, timeout=timeout, check=True)
         except (AdbError, subprocess.TimeoutExpired):
             return False
         low = out.lower()
@@ -337,8 +279,16 @@ class Adb:
 
     def is_keep_awake_running(self) -> bool:
         """True only when MoBox's foreground KeepAwakeService is actually alive."""
-        out = self.shell("dumpsys activity services com.morad.mobox", timeout=10)
-        return "KeepAwakeService" in out and "isForeground=true" in out
+        out = self.shell("dumpsys activity services com.morad.mobox", timeout=10, check=True)
+        selected_record = False
+        for line in out.splitlines():
+            if re.match(r"^\s*\* ServiceRecord\{", line):
+                selected_record = bool(re.search(
+                    r"\bcom\.morad\.mobox/(?:com\.morad\.mobox)?\.KeepAwakeService(?=[}\s])", line
+                ))
+            elif selected_record and re.search(r"\bisForeground=true(?:\s|$)", line):
+                return True
+        return False
 
     def enable_aerial_views_screensaver(self) -> bool:
         """Register Aerial Views as the DreamService (launched manually or via MoBox)."""
@@ -444,8 +394,7 @@ class Adb:
         return self.shell_ok(f"cmd package set-home-activity --user 0 {component}")
 
     def launch(self, component: str) -> bool:
-        out = self.shell(f"am start -n {component} 2>&1")
-        return "Error" not in out and "Exception" not in out
+        return self.shell_ok(f"am start -n {component} 2>&1")
 
     def put_setting(self, namespace: str, key: str, value) -> bool:
         return self.shell_ok(f"settings put {namespace} {key} {value}")
@@ -482,32 +431,6 @@ class Adb:
         return self.shell_ok(
             f"appops set {package} REQUEST_INSTALL_PACKAGES allow"
         )
-
-    def install_past_play_protect(
-        self, apk: Path, *, reinstall: bool = True, downgrade: bool = True
-    ) -> tuple[bool, str]:
-        """Install with the package verifier off, then restore the old setting.
-
-        Play Protect rejects sideloaded APKs with
-        INSTALL_FAILED_VERIFICATION_FAILURE before the installer ever looks at
-        the file. Turning `package_verifier_enable` off for the length of one
-        install gets past it; the previous value goes back in a `finally`, so a
-        failed or interrupted install cannot leave the box unprotected.
-        """
-        previous = ""
-        try:
-            previous = self.get_setting("global", VERIFIER_SETTING)
-        except (AdbError, subprocess.TimeoutExpired):
-            pass
-        self.shell(f"settings put global {VERIFIER_SETTING} 0")
-        try:
-            return self.install(apk, reinstall=reinstall, downgrade=downgrade)
-        finally:
-            restore = previous if previous in {"0", "1"} else "1"
-            try:
-                self.shell(f"settings put global {VERIFIER_SETTING} {restore}")
-            except (AdbError, subprocess.TimeoutExpired):
-                pass
 
     def wake(self) -> None:
         self.shell("input keyevent KEYCODE_WAKEUP")

@@ -40,8 +40,8 @@ class _FakeAdb(Adb):
 
 
 class MoBoxTests(unittest.TestCase):
-    def test_version_is_231(self):
-        self.assertEqual(__version__, "2.3.1")
+    def test_preview_version(self):
+        self.assertEqual(__version__, "2.3.2")
 
     def test_repo_renamed_to_mobox(self):
         self.assertEqual(REPO_NAME, "mobox")
@@ -167,8 +167,8 @@ class MoBoxTests(unittest.TestCase):
         root = Path(web.__file__).resolve().parent.parent
         self.assertTrue((root / "web" / "index.html").is_file())
         self.assertTrue((root / "docs" / "index.html").is_file())
-        self.assertTrue((root / "docs" / "downloads" / "MoBox.apk").is_file())
-        self.assertTrue((root / "docs" / "downloads" / "ZLT-X28.apk").is_file())
+        self.assertFalse((root / "docs" / "downloads" / "MoBox.apk").exists())
+        self.assertFalse((root / "docs" / "downloads" / "ZLT-X28.apk").exists())
         self.assertTrue((root / "AndroidApp" / "build_apk.sh").is_file())
         self.assertTrue((root / "MoBoxApp" / "make_icon.py").is_file())
         self.assertIn("UP", web.REMOTE_KEYCODES)

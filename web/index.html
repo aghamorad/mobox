@@ -296,7 +296,7 @@
       <img src="/icon.png" alt="MoBox" class="app-icon" onerror="this.style.display='none'" />
       <div style="min-width:0;">
         <h1 class="brand-title">MoBox</h1>
-        <p class="brand-sub" id="heroSub">Checking your home Wi-Fi…</p>
+        <p class="brand-sub" id="heroSub">Opening MoBox…</p>
       </div>
     </div>
     <div style="display:flex; gap:6px;">
@@ -310,7 +310,7 @@
     <section id="viewSimple" class="pane">
       <div class="card">
         <h2 class="hero-title" id="heroTitle">Looking for your Mi Box</h2>
-        <p class="hero-detail" id="heroDetail">Checking your home Wi-Fi for the box.</p>
+        <p class="hero-detail" id="heroDetail">Reading the last TV check from your Mac.</p>
         <button class="btn btn-green btn-full" id="btnHero" type="button" onclick="runSimpleSetup()">Set Up Mi Box</button>
         <div id="progWrap" class="hidden">
           <div class="prog-track"><div class="prog-fill" id="progBar"></div></div>
@@ -338,7 +338,7 @@
 
       <div class="footer-meta">
         <span class="bm-sig" title="Benign Monster"><span class="bm-octo" aria-hidden="true"></span><span>Made by Morad</span></span>
-        <span id="verFooter">MoBox v2.3.1</span>
+        <span id="verFooter">MoBox v2.3.2</span>
       </div>
     </section>
 
@@ -395,7 +395,6 @@
         <div class="btn-row">
           <button class="btn" type="button" onclick="launchApp('mytv')">TV Live (IPTV)</button>
           <button class="btn" type="button" onclick="launchApp('smarttube')">SmartTube</button>
-          <button class="btn" type="button" onclick="launchApp('slamvision')">SlamVision</button>
           <button class="btn" type="button" onclick="launchApp('tvbro')">TV Bro Browser</button>
           <button class="btn" type="button" onclick="doAction('slideshow')">4K Slideshow</button>
           <button class="btn" type="button" onclick="doAction('bluetooth')">Bluetooth</button>
@@ -476,10 +475,39 @@
   <div class="toast" id="toast"></div>
 
   <script>
-    let pollTimer = null;
+    let pollTimer = null, polling = false, watching = false, generation = 0, selected = null;
     let allApps = [], appsPage = 0;
     let allBloat = [], bloatPage = 0;
     const PER_PAGE = 4;
+    // The secret stays in this tab, never in a request URL or durable local storage.
+    const fragmentToken = new URLSearchParams(location.hash.slice(1)).get('token');
+    let sessionToken = null;
+    try {
+      if (fragmentToken) sessionStorage.setItem('mobox-session', fragmentToken);
+      sessionToken = fragmentToken || sessionStorage.getItem('mobox-session');
+    } catch { sessionToken = fragmentToken; }
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    async function api(path, body) {
+      if (!sessionToken) throw new Error('Open the private link from MoBox on your Mac.');
+      const options = {headers: {'Authorization': 'Bearer ' + sessionToken}, credentials: 'omit',
+                       referrerPolicy: 'no-referrer', redirect: 'error', cache: 'no-store'};
+      if (body !== undefined) Object.assign(options, {method:'POST', body:JSON.stringify(body),
+        headers:{...options.headers,'Content-Type':'application/json'}});
+      const res = await fetch('/api/' + path, options);
+      const data = await res.json();
+      if (!res.ok || data.ok === false && path !== 'progress') throw new Error(data.error || data.message || 'Request was not accepted.');
+      return data;
+    }
+    function pairRows(id, rows) {
+      const items = rows.map(([k,v]) => {
+        const row = document.createElement('div'); row.className='kv-row';
+        for(const [cls,txt] of [['kv-k',k],['kv-v',v]]) {
+          const el=document.createElement('span'); el.className=cls; el.textContent=txt ?? 'Unknown'; row.append(el);
+        }
+        return row;
+      });
+      document.getElementById(id).replaceChildren(...items);
+    }
 
     function showToast(msg) {
       const t = document.getElementById('toast');
@@ -520,57 +548,58 @@
       document.getElementById('menuSheet').classList.toggle('hidden', !show);
     }
 
-    function renderApps() {
-      const total = Math.max(1, Math.ceil(allApps.length / PER_PAGE));
-      appsPage = Math.min(Math.max(0, appsPage), total - 1);
-      const slice = allApps.slice(appsPage * PER_PAGE, (appsPage + 1) * PER_PAGE);
-      document.getElementById('appsList').innerHTML = slice.length
-        ? slice.map(a => `
-          <div class="list-row">
-            <div style="min-width:0;">
-              <h4 class="list-title">${a.title} ${a.installed ? '<span class="chip green">Installed</span>' : ''}</h4>
-              <p class="list-desc">${a.detail}</p>
-            </div>
-            <button class="btn" type="button" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
-              onclick="installApp('${a.key}')">${a.installed ? 'Reinstall' : 'Install'}</button>
-          </div>
-        `).join('')
-        : '<p class="list-desc">No apps loaded yet.</p>';
-      document.getElementById('appsPageInfo').textContent = `${appsPage + 1} / ${total}`;
-      document.getElementById('appsPrev').disabled = appsPage === 0;
-      document.getElementById('appsNext').disabled = appsPage >= total - 1;
+    function renderPage(id, page, entries, rowData, emptyText) {
+      const total = Math.max(1, Math.ceil(entries.length / PER_PAGE));
+      page = Math.min(Math.max(0,page),total-1);
+      const slice = entries.slice(page*PER_PAGE,(page+1)*PER_PAGE);
+      const root = document.getElementById(id+'List');
+      root.replaceChildren();
+      function el(tag, cls, text) {
+        const node = document.createElement(tag); node.className = cls;
+        if (text !== undefined) node.textContent = text; return node;
+      }
+      for(const entry of slice) {
+        const data = rowData(entry);
+        const row = el('div','list-row'), copy=el('div',''), title=el('h4','list-title',entry.title);
+        copy.style.minWidth='0';
+        for(const [name,style] of data.chips) title.append(' ',el('span','chip '+style,name));
+        copy.append(title,el('p','list-desc',entry.detail));
+        const button=el('button','btn',data.label);
+        button.type='button'; button.style.cssText='min-height:44px;padding:6px 12px;font-size:13px;flex-shrink:0';
+        button.disabled=!selected || data.disabled; button.addEventListener('click',data.act);
+        row.append(copy,button); root.append(row);
+      }
+      if (!slice.length) root.append(el('p','list-desc',emptyText));
+      document.getElementById(id+'PageInfo').textContent=(page+1)+' / '+total;
+      document.getElementById(id+'Prev').disabled=page===0;
+      document.getElementById(id+'Next').disabled=page>=total-1;
+      return page;
     }
-
+    function renderApps() {
+      appsPage = renderPage('apps', appsPage, allApps, a => ({
+        chips:a.installed ? [['Installed','green']] : [], label:!a.download_url?'Separate install':(a.installed?'Reinstall':'Install'),
+        disabled:!a.download_url, act:()=>installApp(a.key)
+      }),'No apps loaded yet.');
+    }
     function renderBloat() {
-      const total = Math.max(1, Math.ceil(allBloat.length / PER_PAGE));
-      bloatPage = Math.min(Math.max(0, bloatPage), total - 1);
-      const slice = allBloat.slice(bloatPage * PER_PAGE, (bloatPage + 1) * PER_PAGE);
-      document.getElementById('bloatList').innerHTML = slice.length
-        ? slice.map(b => `
-          <div class="list-row">
-            <div style="min-width:0;">
-              <h4 class="list-title">${b.title} <span class="chip">${b.category}</span> ${b.disabled ? '<span class="chip warn">Disabled</span>' : ''}</h4>
-              <p class="list-desc">${b.detail}</p>
-            </div>
-            <button class="btn" type="button" style="min-height:38px; padding:6px 12px; font-size:13px; flex-shrink:0;"
-              onclick="togglePkg('${b.package}', ${!b.disabled})">${b.disabled ? 'Restore' : 'Disable'}</button>
-          </div>
-        `).join('')
-        : '<p class="list-desc">No clutter entries loaded yet.</p>';
-      document.getElementById('bloatPageInfo').textContent = `${bloatPage + 1} / ${total}`;
-      document.getElementById('bloatPrev').disabled = bloatPage === 0;
-      document.getElementById('bloatNext').disabled = bloatPage >= total - 1;
+      bloatPage = renderPage('bloat', bloatPage, allBloat, b => ({
+        chips:[[b.category,''],...(b.disabled?[['Disabled','warn']]:[])],
+        label:b.disabled?'Restore':'Disable', disabled:!b.state_known || (!b.disabled && b.danger),
+        act:()=>togglePkg(b.package,!b.disabled)
+      }),'No clutter entries loaded yet.');
     }
 
     async function refreshStatus(scan = false) {
+      const id = ++generation;
       try {
-        const res = await fetch('/api/status' + (scan ? '?scan=1' : ''));
-        const data = await res.json();
-        renderState(data);
+        const data = scan ? await api('scan', {}) : await api('status');
+        if (id === generation) renderState(data);
       } catch (e) {
-        document.getElementById('heroTitle').textContent = 'Can’t reach the MoBox helper';
-        document.getElementById('heroSub').textContent = 'Offline';
-        document.getElementById('heroDetail').textContent = 'Make sure MoBox is open on your Mac and your phone is on the same Wi-Fi.';
+        if(id !== generation) return;
+        renderState({connected:false});
+        document.getElementById('heroTitle').textContent = 'MoBox needs your attention';
+        document.getElementById('heroSub').textContent = 'Not connected';
+        document.getElementById('heroDetail').textContent = e.message || 'Could not reach the Mac.';
       }
     }
 
@@ -580,9 +609,11 @@
     }
 
     function renderState(data) {
-      document.getElementById('verFooter').textContent = `v${data.version} (${data.commit})`;
+      if (data.version) document.getElementById('verFooter').textContent = `v${data.version} (${data.commit})`;
       const fw = data.firmware;
       const connected = Boolean(data.connected && fw);
+      selected = connected ? data.serial : null;
+      document.getElementById('btnHero').disabled = !selected || Boolean(data.busy);
 
       setDot('dotBox', connected);
       setDot('dotWake', connected && fw.tv_wake_ready);
@@ -606,33 +637,33 @@
         const kvRows = [
           ['Model', `${fw.model} (${fw.product})`],
           ['Address', data.serial || '—'],
+          ['Last checked', data.inspected_at ? new Date(data.inspected_at * 1000).toLocaleTimeString() : 'Not checked'],
           ['Android', `Android ${fw.android_release} (SDK ${fw.sdk})`],
           ['Firmware', fw.build_id],
           ['Processor', fw.arch_label],
-          ['Free space', `${fw.free_storage_mb ?? 0} MB`],
+          ['Free space', fw.free_storage_mb == null ? 'Unknown' : `${fw.free_storage_mb} MB`],
         ];
-        document.getElementById('simpleKv').innerHTML = kvRows.map(([k, v]) =>
-          `<div class="kv-row"><span class="kv-k">${k}</span><span class="kv-v">${v}</span></div>`
-        ).join('');
-
+        pairRows('simpleKv', kvRows);
         const advRows = [
           ['Linux kernel', fw.kernel],
           ['HDMI-CEC', fw.hdmi_cec_enabled ? 'Enabled' : 'Disabled'],
-          ['Deep sleep', fw.hdmi_auto_device_off === false ? 'Off (safe)' : 'On (causes coma)'],
+          ['Deep sleep', fw.hdmi_auto_device_off === false ? 'Off' : fw.hdmi_auto_device_off === true ? 'On' : 'Unknown'],
           ['Magic Mouse', fw.has_magicmouse_driver ? 'hid-magicmouse' : 'Pointer + click'],
         ];
-        document.getElementById('advKv').innerHTML = advRows.map(([k, v]) =>
-          `<div class="kv-row"><span class="kv-k">${k}</span><span class="kv-v">${v}</span></div>`
-        ).join('');
+        pairRows('advKv', advRows);
       } else {
         document.getElementById('heroSub').textContent = 'Not found';
         document.getElementById('heroTitle').textContent = 'Can’t see the Mi Box';
         document.getElementById('heroDetail').textContent = 'Check Wi-Fi or tap the menu button to enter the Box IP manually.';
-        document.getElementById('valBox').textContent = 'Not found';
+        document.getElementById('valBox').textContent = 'Not connected';
+        for (const id of ['valWake','valMouse','valSlide','archChip']) document.getElementById(id).textContent='Unknown';
+        pairRows('simpleKv', [['TV','Not connected']]); pairRows('advKv', []);
+        allApps=[]; allBloat=[]; renderApps(); renderBloat();
       }
 
       const pw = document.getElementById('progWrap');
       if (data.busy && data.progress) {
+        watch();
         pw.classList.remove('hidden');
         const pct = data.progress.total ? Math.round((data.progress.step / data.progress.total) * 100) : 0;
         document.getElementById('progBar').style.width = `${pct}%`;
@@ -649,56 +680,57 @@
       const host = document.getElementById('ipInput').value.trim();
       if (!host) return;
       showToast(`Connecting to ${host}…`);
-      const res = await fetch('/api/connect', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({host})
-      });
-      const out = await res.json();
-      if (out.ok) { showToast('Connected'); toggleMenu(false); renderState(out.state); }
-      else showToast(out.error || 'Could not connect');
+      const id=++generation;
+      try {
+        const out = await api('connect', {host});
+        if(id === generation) { toggleMenu(false); renderState(out.state); showToast('Connected'); }
+      } catch(e) { if(id === generation) { renderState({connected:false}); showToast(e.message); } }
     }
 
+    function scheduleProgress(wait = 900) {
+      if (!watching || document.hidden || polling || pollTimer !== null) return;
+      pollTimer = setTimeout(pollProgress, wait);
+    }
+    async function pollProgress() {
+      pollTimer = null;
+      if (!watching || document.hidden || polling) return;
+      polling = true;
+      try {
+        const p = await api('progress');
+        const pct = p.total ? Math.round((p.step / p.total) * 100) : 0;
+        document.getElementById('progBar').style.width = pct + '%';
+        document.getElementById('progLabel').textContent = p.label;
+        if (!p.busy) { watching = false; showToast(p.label || 'Finished.'); await refreshStatus(); }
+      } catch (e) { watching = false; showToast(e.message); }
+      finally { polling = false; scheduleProgress(); }
+    }
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) { clearTimeout(pollTimer); pollTimer=null; }
+      else if (watching) scheduleProgress(0);
+    });
+    function watch() {
+      watching = true; document.getElementById('progWrap').classList.remove('hidden'); scheduleProgress();
+    }
     async function runSimpleSetup() {
-      showToast('Starting setup…');
-      await fetch('/api/simple-setup', {method: 'POST'});
-      document.getElementById('progWrap').classList.remove('hidden');
-      if (!pollTimer) {
-        pollTimer = setInterval(async () => {
-          const r = await fetch('/api/progress');
-          const p = await r.json();
-          const pct = p.total ? Math.round((p.step / p.total) * 100) : 0;
-          document.getElementById('progBar').style.width = `${pct}%`;
-          document.getElementById('progLabel').textContent = p.label;
-          if (!p.busy) {
-            clearInterval(pollTimer);
-            pollTimer = null;
-            refreshStatus(false);
-            showToast('Setup complete');
-          }
-        }, 1100);
-      }
+      if (!selected) return showToast('Choose a TV first.');
+      try { await api('simple-setup',{serial:selected}); watch(); }
+      catch(e) {showToast(e.message);}
     }
-
     async function doAction(kind, extra = {}) {
-      const res = await fetch('/api/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({kind, ...extra})
-      });
-      const out = await res.json();
-      if (out.message) showToast(out.message);
-      else if (!out.ok && out.error) showToast(out.error);
-      refreshStatus(false);
+      if (!selected) { showToast('Choose a TV first.'); return false; }
+      try {
+        const out = await api('action', {kind, ...extra, serial:selected});
+        if (out.queued) watch();
+        if (out.message) showToast(out.message);
+        // Navigation keys and text do not change TV firmware or catalog state.
+        if (!out.queued && !['key','text','pointer','launch_app'].includes(kind)) await refreshStatus();
+        return true;
+      } catch(e) { showToast(e.message); return false; }
     }
 
-    function sendKey(key) { doAction('key', {key}); }
+    function sendKey(key) { return doAction('key', {key}); }
     function sendPtr(cmd) {
-      fetch('/api/action', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({kind: 'pointer', cmd})
-      }).catch(() => {});
+      if (selected) api('action',{kind:'pointer', cmd, serial:selected}).catch(e => showToast(e.message));
     }
     (function initTouchpad() {
       const pad = document.getElementById('touchPad');
@@ -737,11 +769,11 @@
         }, {passive: false});
       }
     })();
-    function sendTextToTv() {
+    async function sendTextToTv() {
       const inp = document.getElementById('tvText');
       if (!inp || !inp.value.trim()) return;
-      doAction('text', {text: inp.value});
-      inp.value = '';
+      const value=inp.value;
+      if(await doAction('text',{text:value}) && inp.value===value) inp.value='';
     }
     function launchApp(app) { doAction('launch_app', {app}); }
     function setHome(app) { doAction('set_home', {app}); }

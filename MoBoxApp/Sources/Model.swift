@@ -94,142 +94,199 @@ final class AppModel: ObservableObject {
     @Published var status = EngineStatus()
     @Published var uiMode: String = "simple" // "simple" (75) or "advanced" (35)
     @Published var notice: String?
-    @Published var manualIP: String = "192.168.0.117"
+    @Published var manualIP: String = ""
     @Published var update: UpdateState = .idle
-    @Published var serverPort: Int = 8765
-
-    private var serverProcess: Process?
+    @Published private(set) var phoneWebURL: String? = nil
+    @Published private(set) var switchingSharing = false
+    private var engine: OwnedEngine?
+    private var starting: Task<OwnedEngine, Error>?
+    private var generation = 0
     private var pollTask: Task<Void, Never>?
-
-    var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.0"
+    private var statusFlight: (id: UUID, scan: Bool, task: Task<EngineStatus, Error>)?
+    private var progressVisible = true
+    private var changing = false
+    private var actionsInFlight = 0
+    private let releaseSession: URLSession
+    private let localSession: URLSession
+    private let testing: Bool
+    init(testSession: URLSession? = nil) {
+        testing = testSession != nil
+        releaseSession = testSession ?? .shared
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil; config.httpCookieStorage = nil; config.urlCredentialStorage = nil
+        config.timeoutIntervalForRequest = 20; config.timeoutIntervalForResource = 60
+        config.connectionProxyDictionary = [:]
+        localSession = testSession ?? URLSession(configuration: config, delegate: NoLocalRedirect(), delegateQueue: nil)
     }
+
+    let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.3.2"
 
     var buildCommit: String {
         let raw = Bundle.main.infoDictionary?["MoBoxBuildCommit"] as? String ?? "local"
         return String(raw.prefix(7))
     }
 
-    var phoneWebURL: String {
-        "http://\(status.lan_ip):\(serverPort)"
-    }
-
-    private var apiBase: String {
-        "http://127.0.0.1:\(serverPort)"
-    }
-
-    private static func isPortOpen(_ port: UInt16) -> Bool {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = port.bigEndian
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let res = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+    private func ready(share: Bool = false) async throws -> OwnedEngine {
+        if let engine, engine.process.isRunning { return engine }
+        let epoch = generation
+        let task: Task<OwnedEngine, Error>
+        if let starting { task = starting }
+        else {
+            guard let root = Bundle.main.resourceURL?.appendingPathComponent("engine", isDirectory: true) else {
+                throw EngineFailure("The app is missing its bundled engine.")
             }
+            task = Task.detached { try OwnedEngine.launch(root:root, share:share) }
+            starting = task
         }
-        return res == 0
+        do {
+            let child = try await task.value
+            guard epoch == generation else { child.stop(); throw CancellationError() }
+            starting = nil; engine = child
+            guard child.process.isRunning else { throw EngineFailure("The MoBox engine stopped.") }
+            return child
+        } catch { if epoch == generation { starting = nil }; throw error }
     }
 
-    func startBackendIfNeeded() {
-        if serverProcess?.isRunning == true || Self.isPortOpen(UInt16(serverPort)) { return }
-        let resURL = Bundle.main.resourceURL
-        let bundledRoot = resURL?.appendingPathComponent("engine")
-        let devRoot = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("C3PO/Tools/mibox-fixer")
-        let engineRoot: URL
-        if let bundledRoot, FileManager.default.fileExists(atPath: bundledRoot.appendingPathComponent("fixer/web.py").path) {
-            engineRoot = bundledRoot
-        } else {
-            engineRoot = devRoot
+    private func engineData(_ path: String, post: [String:Any]? = nil) async throws -> Data {
+        let epoch = generation
+        let port: Int, token: String
+        if testing { port = 1; token = "fixture" } else {
+            let child = try await ready(); port = child.port; token = child.token
         }
+        try Task.checkCancellation()
+        var req = URLRequest(url:URL(string:"http://127.0.0.1:\(port)/api/\(path)")!)
+        req.setValue("Bearer " + token, forHTTPHeaderField:"Authorization")
+        if let post {
+            req.httpMethod = "POST"
+            req.setValue("application/json",forHTTPHeaderField:"Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject:post)
+        }
+        let (data, response) = try await localSession.data(for:req)
+        try Task.checkCancellation()
+        guard epoch == generation else { throw CancellationError() }
+        try checkEngineHTTP(response)
+        return data
+    }
 
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
-        proc.currentDirectoryURL = engineRoot
-        proc.arguments = ["-m", "fixer.web", "--port", "\(serverPort)"]
-        var env = ProcessInfo.processInfo.environment
-        let extraPath = "/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/sbin:" + (env["PATH"] ?? "/usr/bin:/bin")
-        env["PATH"] = extraPath
-        env["MOBOX_BUILD_COMMIT"] = Bundle.main.infoDictionary?["MoBoxBuildCommit"] as? String ?? "local"
-        proc.environment = env
-        proc.standardOutput = Pipe()
-        proc.standardError = Pipe()
-        do {
-            try proc.run()
-            self.serverProcess = proc
-        } catch {
-            self.notice = "Could not start local MoBox engine: \(error.localizedDescription)"
+    func setSharing(_ on: Bool) async {
+        guard !status.busy, !switchingSharing, !changing, actionsInFlight == 0 else {
+            notice = "Wait for the current operation before changing phone sharing."; return
         }
+        switchingSharing = true
+        defer { switchingSharing = false }
+        let oldSerial = status.serial
+        do {
+            try await quiesceBeforeRestart()
+            stopBackend()
+            if !on { notice = "Phone sharing stopped. Previous links no longer work." }
+            let child = try await ready(share: on)
+            await refresh()
+            if on {
+                var ip = in_addr()
+                guard child.shared, inet_pton(AF_INET,status.lan_ip,&ip) == 1, !status.lan_ip.hasPrefix("127."), status.lan_ip != "0.0.0.0" else {
+                    stopBackend(); throw EngineFailure("No reachable Wi-Fi address. Phone sharing stayed off.")
+                }
+                phoneWebURL = "http://\(status.lan_ip):\(child.port)/#token=\(child.token)"
+            }
+            if oldSerial != nil && status.serial == nil { notice = "Engine restarted. Reconnect to your TV when ready." }
+        } catch { notice = error.localizedDescription }
+    }
+
+    var hasEngine: Bool { engine?.process.isRunning == true || starting != nil }
+
+    func quiesceBeforeRestart() async throws {
+        // A displayed idle snapshot does not prove a separate paired client is idle.
+        guard testing || hasEngine else { return }
+        do { try Self.accept(await engineData("quiesce",post:[:])) }
+        catch { throw EngineFailure("MoBox could not pause all TV operations. Wait for any phone or Mac task to finish and try again.") }
     }
 
     func stopBackend() {
-        pollTask?.cancel()
-        if let proc = serverProcess, proc.isRunning {
-            proc.terminate()
-        }
-        serverProcess = nil
+        generation += 1
+        statusFlight?.task.cancel(); statusFlight = nil
+        pollTask?.cancel(); pollTask = nil
+        engine?.stop(); engine = nil; starting = nil; phoneWebURL = nil
+        if status != EngineStatus() { status = EngineStatus() }
+    }
+
+    func setProgressVisible(_ visible: Bool) {
+        progressVisible = visible
+        if !visible { pollTask?.cancel(); pollTask = nil }
+        else { Task { await refresh(); if status.busy { startProgressPolling() } } }
     }
 
     func refresh(forceScan: Bool = false) async {
-        startBackendIfNeeded()
-        let urlStr = "\(apiBase)/api/status" + (forceScan ? "?scan=1" : "")
-        guard let url = URL(string: urlStr) else { return }
-        for attempt in 0..<4 {
-            do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                let decoded = try JSONDecoder().decode(EngineStatus.self, from: data)
-                self.status = decoded
-                if let s = decoded.serial, let ip = s.split(separator: ":").first {
-                    self.manualIP = String(ip)
-                }
-                return
-            } catch {
-                if attempt < 3 {
-                    try? await Task.sleep(nanoseconds: 450_000_000)
-                }
+        if let flight = statusFlight {
+            _ = try? await flight.task.value
+            // A user scan must not be swallowed by a passive refresh.
+            if forceScan && !flight.scan && !Task.isCancelled {
+                if statusFlight?.id == flight.id { statusFlight = nil }
+                await refresh(forceScan:true)
+            }
+            return
+        }
+        let id = UUID(), epoch = generation
+        let task = Task { () throws -> EngineStatus in
+            let data = try await engineData(forceScan ? "scan" : "status", post: forceScan ? [:] : nil)
+            if forceScan { try Self.accept(data) }
+            return try await Task.detached { try JSONDecoder().decode(EngineStatus.self,from:data) }.value
+        }
+        statusFlight = (id,forceScan,task)
+        defer { if statusFlight?.id == id { statusFlight = nil } }
+        do {
+            let next = try await task.value
+            guard epoch == generation, statusFlight?.id == id else { return }
+            let targetChanged = next.serial != status.serial
+            if next != status { status = next }
+            if targetChanged, let serial = next.serial, let ip = serial.split(separator:":").first, manualIP != String(ip) { manualIP = String(ip) }
+        } catch {
+            if epoch == generation && statusFlight?.id == id && !(error is CancellationError) {
+                // A stale connected state must not leave the old target enabled.
+                if status != EngineStatus() { status = EngineStatus() }
+                notice = "Status unavailable: " + error.localizedDescription
             }
         }
+    }
+
+    private func refreshAfterChange() async {
+        // A passive read started before the mutation cannot confirm its outcome.
+        statusFlight?.task.cancel(); statusFlight = nil
+        await refresh()
+    }
+
+    @discardableResult private static func accept(_ data: Data) throws -> ActionReply {
+        let reply = try JSONDecoder().decode(ActionReply.self,from:data)
+        guard reply.ok else { throw EngineFailure(reply.error ?? "The TV did not confirm the action.") }
+        return reply
     }
 
     func connectManual() async {
-        let host = manualIP.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty, let url = URL(string: "\(apiBase)/api/connect") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: ["host": host])
+        let host = manualIP.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !host.isEmpty else { notice = "Enter the TV’s Wi-Fi address first."; return }
+        guard !changing, !switchingSharing else { return }
+        changing = true; defer { changing = false }
         do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if (json["ok"] as? Bool) == true {
-                    self.notice = "Connected to \(host)"
-                    await refresh(forceScan: false)
-                } else {
-                    self.notice = (json["error"] as? String) ?? "Could not connect to \(host)"
-                }
-            }
-        } catch {
-            self.notice = "Connection failed: \(error.localizedDescription)"
-        }
+            try Self.accept(await engineData("connect",post:["host":host]))
+            await refreshAfterChange()
+            if status.connected { notice = "Connected to \(host)" }
+        } catch { notice = error.localizedDescription }
     }
 
     func runSimpleSetup() async {
-        guard let url = URL(string: "\(apiBase)/api/simple-setup") else { return }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        _ = try? await URLSession.shared.data(for: req)
-        self.notice = "Running MoBox All-in-One Setup…"
-        startProgressPolling()
+        guard !changing, !switchingSharing else { return }
+        guard let serial = status.serial, status.connected else { notice = "Connect to your TV first."; return }
+        changing = true; defer { changing = false }
+        do {
+            try Self.accept(await engineData("simple-setup",post:["serial":serial]))
+            notice = "Running MoBox All-in-One Setup…"
+            await refreshAfterChange()
+            if status.busy { startProgressPolling() }
+        } catch { notice = error.localizedDescription }
     }
 
     func sendPointerUDP(_ cmd: String) {
-        let host = (status.serial?.split(separator: ":").first.map(String.init)) ?? manualIP
-        guard !host.isEmpty else { return }
+        guard status.connected, let host = status.serial?.split(separator: ":").first.map(String.init) else { return }
+        var ip = in_addr(); guard inet_pton(AF_INET,host,&ip) == 1 else { return }
         DispatchQueue.global(qos: .userInteractive).async {
             let fd = socket(AF_INET, SOCK_DGRAM, 0)
             guard fd >= 0 else { return }
@@ -251,55 +308,35 @@ final class AppModel: ObservableObject {
     }
 
     func performAction(_ kind: String, extra: [String: Any] = [:]) async {
-        guard let url = URL(string: "\(apiBase)/api/action") else { return }
-        var body: [String: Any] = ["kind": kind]
-        for (k, v) in extra { body[k] = v }
-        var req = URLRequest(url: url)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        guard let serial = status.serial, status.connected else { notice = "Connect to your TV first."; return }
+        guard !switchingSharing else { return }
+        actionsInFlight += 1; defer { actionsInFlight -= 1 }
+        var body = extra
+        body["kind"] = kind; body["serial"] = serial
         do {
-            let (data, _) = try await URLSession.shared.data(for: req)
-            if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if let msg = json["message"] as? String {
-                    self.notice = msg
-                } else if let err = json["error"] as? String {
-                    self.notice = err
-                }
-            }
-            if kind == "install_app" || kind == "debloat_safe" {
-                startProgressPolling()
-            } else {
-                await refresh(forceScan: false)
-            }
-        } catch {
-            self.notice = "Action failed: \(error.localizedDescription)"
-        }
+            let r = try Self.accept(await engineData("action",post:body))
+            guard status.serial == serial else { return }
+            if let msg = r.message { notice = msg }
+            if kind == "install_app" || kind == "debloat_safe" { await refreshAfterChange(); if status.busy { startProgressPolling() } }
+            else if kind != "key" && kind != "text" { await refreshAfterChange() }
+        } catch { if !(error is CancellationError) { notice = error.localizedDescription } }
     }
 
     private func startProgressPolling() {
-        pollTask?.cancel()
+        guard progressVisible, pollTask == nil else { return }
+        let epoch = generation
         pollTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                guard let url = URL(string: "\(apiBase)/api/progress"),
-                      let (data, _) = try? await URLSession.shared.data(from: url),
-                      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                    break
+            defer { if epoch == generation && !Task.isCancelled { pollTask = nil } }
+            do {
+                while true {
+                    try await Task.sleep(nanoseconds:1_000_000_000)
+                    let data = try await engineData("progress")
+                    let v = try JSONDecoder().decode(ProgressReply.self,from:data)
+                    var next = status; next.busy = v.busy; next.progress = ProgressInfo(step:v.step,total:v.total,label:v.label); next.logs = v.logs
+                    if status != next { status = next }
+                    if !v.busy { await refresh(); break }
                 }
-                let busy = (json["busy"] as? Bool) ?? false
-                let step = (json["step"] as? Int) ?? 0
-                let total = (json["total"] as? Int) ?? 5
-                let label = (json["label"] as? String) ?? ""
-                let logs = (json["logs"] as? [String]) ?? []
-                self.status.busy = busy
-                self.status.progress = ProgressInfo(step: step, total: total, label: label)
-                self.status.logs = logs
-                if !busy {
-                    await refresh(forceScan: false)
-                    break
-                }
-            }
+            } catch { if !Task.isCancelled && epoch == generation { notice = "Progress unavailable: " + error.localizedDescription } }
         }
     }
 
@@ -320,22 +357,31 @@ final class AppModel: ObservableObject {
         return false
     }
 
-    private static func parseExpectedSha256(_ text: String, assetName: String) -> String? {
-        for raw in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n") {
-            let parts = raw.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard parts.count >= 2 else { continue }
-            let hash = String(parts[0]).lowercased()
-            let file = String(parts.last!).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
-            let base = URL(fileURLWithPath: file).lastPathComponent
-            if (file.caseInsensitiveCompare(assetName) == .orderedSame || base.caseInsensitiveCompare(assetName) == .orderedSame),
-               hash.count == 64 {
-                return hash
-            }
+    nonisolated static func parseExpectedSha256(_ text:String, assetName:String) -> String? {
+        var result: String?
+        for line in text.split(whereSeparator:\.isNewline) {
+            let fields = line.split(whereSeparator:\.isWhitespace)
+            guard fields.count == 2 else { continue }
+            let name = fields[1].first == "*" ? fields[1].dropFirst() : fields[1][...]
+            guard name == assetName else { continue }
+            let bytes = fields[0].lowercased()
+            guard result == nil, bytes.utf8.count == 64,
+                  bytes.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+            result = bytes
         }
-        return nil
+        return result
     }
 
-    private static func sha256Hex(of url: URL) throws -> String {
+    nonisolated static func releaseURLs(_ tag:String) -> (String, URL, URL)? {
+        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+        let parts = version.split(separator:".",omittingEmptySubsequences:false)
+        guard (2...4).contains(parts.count),
+              parts.allSatisfy({ !$0.isEmpty && $0.utf8.count <= 8 && $0.utf8.allSatisfy({ (48...57).contains($0) }) }) else { return nil }
+        let base = URL(string:"https://github.com/aghamorad/mobox/releases/download/\(tag)/")!
+        return (version,base.appendingPathComponent("MoBox-Mac-universal.zip"),base.appendingPathComponent("SHA256SUMS.txt"))
+    }
+
+    nonisolated private static func sha256Hex(of url: URL) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
@@ -346,10 +392,6 @@ final class AppModel: ObservableObject {
             return true
         }) {}
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func shellQuote(_ path: String) -> String {
-        "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     func checkForUpdate() async {
@@ -365,44 +407,28 @@ final class AppModel: ObservableObject {
         req.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
         req.cachePolicy = .reloadIgnoringLocalCacheData
         do {
-            let (data, resp) = try await URLSession.shared.data(for: req)
+            let (data, resp) = try await releaseSession.data(for: req)
             if let http = resp as? HTTPURLResponse, http.statusCode == 200,
                let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                let rawTag = json["tag_name"] as? String {
-                let latest = rawTag.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-                let name = (json["name"] as? String) ?? "MoBox v\(latest)"
-                var macAsset: (String, URL)?
-                var checksumsURL: URL?
-                if let assets = json["assets"] as? [[String: Any]] {
-                    for a in assets {
-                        let fname = (a["name"] as? String) ?? ""
-                        guard let dl = (a["browser_download_url"] as? String).flatMap(URL.init(string:)) else { continue }
-                        if fname.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame {
-                            checksumsURL = dl
-                        } else if fname.lowercased().hasSuffix(".zip") && fname.lowercased().contains("mac") {
-                            macAsset = (fname, dl)
-                        }
+                guard let (version,zip,sums) = Self.releaseURLs(rawTag), json["draft"] as? Bool != true,
+                      json["prerelease"] as? Bool != true else { update = .failed("Could not verify a stable release."); return }
+                guard Self.isNewerVersion(version,than:appVersion) else { update = .upToDate; return }
+                let assets = json["assets"] as? [[String:Any]] ?? []
+                for item in [zip,sums] {
+                    guard assets.filter({ $0["name"] as? String == item.lastPathComponent && $0["browser_download_url"] as? String == item.absoluteString }).count == 1 else {
+                        update = .failed("Release is missing the exact Mac archive or checksum."); return
                     }
                 }
-                if !latest.isEmpty && Self.isNewerVersion(latest, than: appVersion), let macAsset {
-                    update = .available(
-                        version: latest,
-                        summary: name,
-                        downloadURL: macAsset.1,
-                        assetName: macAsset.0,
-                        checksumsURL: checksumsURL
-                    )
-                    return
-                }
-                update = .upToDate
+                update = .available(version:version,summary:json["name"] as? String ?? "MoBox v\(version)",downloadURL:zip,
+                                    assetName:zip.lastPathComponent,checksumsURL:sums)
                 return
             }
             if let fallback = await checkUpdateViaRedirect() {
                 update = fallback
                 return
             }
-            update = .upToDate
+            update = .failed("Could not verify the latest release.")
         } catch {
             if let fallback = await checkUpdateViaRedirect() {
                 update = fallback
@@ -417,148 +443,62 @@ final class AppModel: ObservableObject {
         var headReq = URLRequest(url: latestPage, timeoutInterval: 10)
         headReq.httpMethod = "HEAD"
         headReq.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
-        guard let (_, resp) = try? await URLSession.shared.data(for: headReq),
+        guard let (_, resp) = try? await releaseSession.data(for: headReq),
               let http = resp as? HTTPURLResponse, (200...399).contains(http.statusCode),
               let finalURL = http.url else { return nil }
-        let comps = finalURL.pathComponents
-        guard let idx = comps.firstIndex(of: "tag"), idx + 1 < comps.count else { return nil }
-        let rawTag = comps[idx + 1]
-        let latest = rawTag.trimmingCharacters(in: CharacterSet(charactersIn: "vV"))
-        guard !latest.isEmpty else { return nil }
-        guard Self.isNewerVersion(latest, than: appVersion) else { return .upToDate }
-        guard let sumsURL = URL(string: "https://github.com/aghamorad/mobox/releases/download/\(rawTag)/SHA256SUMS.txt"),
-              let (sumsData, sumsResp) = try? await URLSession.shared.data(from: sumsURL),
-              let sHttp = sumsResp as? HTTPURLResponse, (200..<300).contains(sHttp.statusCode),
-              let sumsText = String(data: sumsData, encoding: .utf8) else { return nil }
-        for raw in sumsText.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n") {
-            let parts = raw.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard parts.count >= 2 else { continue }
-            let fname = String(parts.last!).trimmingCharacters(in: CharacterSet(charactersIn: "*"))
-            let low = fname.lowercased()
-            if low.hasSuffix(".zip") && low.contains("mac"),
-               let dl = URL(string: "https://github.com/aghamorad/mobox/releases/download/\(rawTag)/\(fname)") {
-                return .available(version: latest, summary: "MoBox v\(latest)", downloadURL: dl, assetName: fname, checksumsURL: sumsURL)
-            }
-        }
-        return nil
+        let tag = finalURL.lastPathComponent
+        guard let (version,zip,sums) = Self.releaseURLs(tag),
+              finalURL.absoluteString == "https://github.com/aghamorad/mobox/releases/tag/\(tag)" else { return nil }
+        guard Self.isNewerVersion(version,than:appVersion) else { return .upToDate }
+        guard let (bytes,response) = try? await releaseSession.data(from:sums),
+              let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let text = String(data:bytes,encoding:.utf8), Self.parseExpectedSha256(text,assetName:zip.lastPathComponent) != nil else { return nil }
+        return .available(version:version,summary:"MoBox v\(version)",downloadURL:zip,assetName:zip.lastPathComponent,checksumsURL:sums)
     }
 
     func installUpdate() async {
         guard case .available(let version, _, let downloadURL, let assetName, let checksumsURL) = update else { return }
-        let targetApp = Bundle.main.bundleURL.path.hasSuffix(".app")
-            ? Bundle.main.bundleURL.standardizedFileURL
-            : URL(fileURLWithPath: "/Applications/MoBox.app")
-        let parentDir = targetApp.deletingLastPathComponent()
-        guard FileManager.default.isWritableFile(atPath: parentDir.path) else {
-            update = .failed("Move MoBox.app into Applications first to update automatically.")
-            return
+        guard let sums = checksumsURL, assetName == "MoBox-Mac-universal.zip",
+              let helper = Bundle.main.url(forResource:"update_helper",withExtension:"py"),
+              Bundle.main.bundleURL.lastPathComponent == "MoBox.app" else {
+            update = .failed("Missing verification data or original application bundle."); return
         }
-
-        update = .updating
-        notice = "Downloading MoBox v\(version)…"
-        let stageDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("MoBox-Update-\(UUID().uuidString)", isDirectory: true)
+        let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
+        let stage = target.deletingLastPathComponent().appendingPathComponent(".MoBox-update-" + UUID().uuidString)
+        update = .updating; notice = "Downloading and verifying MoBox v\(version)…"
+        var prepared = false
         do {
-            try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
-            let zipURL = stageDir.appendingPathComponent(assetName)
-            let extractDir = stageDir.appendingPathComponent("extracted", isDirectory: true)
-            try FileManager.default.createDirectory(at: extractDir, withIntermediateDirectories: true)
-
-            var dlReq = URLRequest(url: downloadURL, timeoutInterval: 180)
-            dlReq.setValue("MoBox-Mac/\(appVersion)", forHTTPHeaderField: "User-Agent")
-            let (tmpZip, dlResp) = try await URLSession.shared.download(for: dlReq)
-            guard let http = dlResp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                update = .failed("Could not download the update right now.")
-                return
-            }
-            try FileManager.default.moveItem(at: tmpZip, to: zipURL)
-
-            if let checksumsURL {
-                notice = "Verifying download integrity (SHA-256)…"
-                guard let (sumData, sumResp) = try? await URLSession.shared.data(from: checksumsURL),
-                      let sumHTTP = sumResp as? HTTPURLResponse, (200..<300).contains(sumHTTP.statusCode),
-                      let sumText = String(data: sumData, encoding: .utf8),
-                      let expected = Self.parseExpectedSha256(sumText, assetName: assetName) else {
-                    try? FileManager.default.removeItem(at: stageDir)
-                    update = .failed("Could not verify SHA-256 checksum; update aborted safely.")
-                    return
-                }
-                let actual = try Self.sha256Hex(of: zipURL)
-                guard actual.lowercased() == expected.lowercased() else {
-                    try? FileManager.default.removeItem(at: stageDir)
-                    update = .failed("Update failed SHA-256 verification and was discarded.")
-                    return
-                }
-            }
-
-            notice = "Unpacking MoBox v\(version)…"
-            let unzip = Process()
-            unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-            unzip.arguments = ["-x", "-k", zipURL.path, extractDir.path]
-            try unzip.run()
-            unzip.waitUntilExit()
-
-            let extracted = (try? FileManager.default.contentsOfDirectory(at: extractDir, includingPropertiesForKeys: nil)) ?? []
-            guard unzip.terminationStatus == 0,
-                  let newApp = extracted.first(where: { $0.pathExtension == "app" }),
-                  FileManager.default.isExecutableFile(atPath: newApp.appendingPathComponent("Contents/MacOS/MoBox").path) else {
-                update = .failed("Downloaded archive did not contain a valid MoBox.app.")
-                return
-            }
-
-            let xattr = Process()
-            xattr.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
-            xattr.arguments = ["-dr", "com.apple.quarantine", newApp.path]
-            try? xattr.run()
-            xattr.waitUntilExit()
-
-            let pid = ProcessInfo.processInfo.processIdentifier
-            let backupApp = parentDir.appendingPathComponent(".MoBox-backup-\(UUID().uuidString).app")
-            let scriptURL = stageDir.appendingPathComponent("apply-update.sh")
-            let script = """
-            #!/bin/sh
-            PID=\(pid)
-            TARGET=\(Self.shellQuote(targetApp.path))
-            BACKUP=\(Self.shellQuote(backupApp.path))
-            NEWAPP=\(Self.shellQuote(newApp.path))
-            STAGE=\(Self.shellQuote(stageDir.path))
-            i=0
-            while kill -0 "$PID" 2>/dev/null && [ $i -lt 30 ]; do
-              sleep 0.3
-              i=$((i+1))
-            done
-            if [ -e "$TARGET" ]; then
-              mv "$TARGET" "$BACKUP" || exit 1
-            fi
-            if mv "$NEWAPP" "$TARGET"; then
-              if [ -e "$BACKUP" ]; then
-                mv "$BACKUP" "$HOME/.Trash/MoBox-replaced-$(date +%s).app" 2>/dev/null || true
-              fi
-              open "$TARGET"
-            else
-              if [ -e "$BACKUP" ]; then mv "$BACKUP" "$TARGET"; fi
-            fi
-            rm -rf "$STAGE"
-            """
-            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
-
-            notice = "Installing MoBox v\(version) and reopening…"
+            let (manifest,r) = try await releaseSession.data(from:sums)
+            guard (r as? HTTPURLResponse)?.statusCode == 200, let text = String(data:manifest,encoding:.utf8),
+                  let expected = Self.parseExpectedSha256(text,assetName:assetName) else { throw EngineFailure("Missing or ambiguous checksum.") }
+            let (zip,response) = try await releaseSession.download(from:downloadURL)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw EngineFailure("Download failed.") }
+            defer { try? FileManager.default.removeItem(at:zip) }
+            try await Task.detached {
+                guard try Self.sha256Hex(of:zip) == expected else { throw EngineFailure("Checksum mismatch.") }
+                // Place the private candidate alongside the app for an atomic, same-volume swap.
+                try FileManager.default.createDirectory(at:stage,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+                do {
+                    let p = Process()
+                    p.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
+                    p.arguments = ["-I",helper.path,"prepare",zip.path,target.path,stage.path,version]
+                    p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+                    try p.run(); p.waitUntilExit()
+                    guard p.terminationStatus == 0 else { throw EngineFailure("Update did not pass archive, app identity or signature checks.") }
+                } catch { try? FileManager.default.removeItem(at:stage); throw error }
+            }.value
+            prepared = true
+            try await quiesceBeforeRestart()
             stopBackend()
-            let launcher = Process()
-            launcher.executableURL = URL(fileURLWithPath: "/bin/sh")
-            launcher.arguments = [scriptURL.path]
-            launcher.standardInput = FileHandle.nullDevice
-            launcher.standardOutput = FileHandle.nullDevice
-            launcher.standardError = FileHandle.nullDevice
-            try launcher.run()
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                NSApp.terminate(nil)
-            }
+            let handoff = Process()
+            handoff.executableURL = URL(fileURLWithPath:"/usr/bin/python3")
+            handoff.arguments = ["-I",helper.path,"apply",target.path,stage.path,String(ProcessInfo.processInfo.processIdentifier)]
+            handoff.standardOutput = FileHandle.nullDevice; handoff.standardError = FileHandle.nullDevice
+            try handoff.run()
+            NSApp.terminate(nil)
         } catch {
-            try? FileManager.default.removeItem(at: stageDir)
-            update = .failed("Update failed: \(error.localizedDescription)")
+            if prepared { try? FileManager.default.removeItem(at:stage) }
+            update = .failed(error.localizedDescription)
         }
     }
 }

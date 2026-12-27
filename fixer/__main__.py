@@ -10,7 +10,7 @@ def main() -> int:
 
         return cli_main(argv)
     try:
-        from .gui import main as gui_main
+        from .gui import launch as gui_main
     except ImportError as exc:
         print(f"No graphical toolkit available ({exc}).", file=sys.stderr)
         print("Run `python -m fixer --help` to use the terminal version instead.", file=sys.stderr)

@@ -53,50 +53,9 @@ def get_local_commit(repo_root: Path = REPO_ROOT) -> str:
 
 
 def check_for_updates(repo_root: Path = REPO_ROOT, timeout: float = 8.0) -> UpdateStatus:
-    """Compare local HEAD commit against GitHub main without modifying anything."""
-    local = get_local_commit(repo_root)
-    url = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/commits/{REPO_BRANCH}"
-    req = Request(
-        url,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "MoBox-Updater",
-        },
-    )
-    try:
-        with urlopen(req, timeout=timeout) as resp:
-            data = json.load(resp)
-        remote = str(data.get("sha", "")).strip()
-        msg = str(data.get("commit", {}).get("message", "")).splitlines()[0]
-        available = bool(local and remote and local != remote)
-        return UpdateStatus(
-            local_commit=local,
-            remote_commit=remote or None,
-            remote_message=msg,
-            update_available=available,
-        )
-    except (URLError, OSError, ValueError, KeyError) as exc:
-        return UpdateStatus(
-            local_commit=local,
-            remote_commit=None,
-            remote_message="",
-            update_available=False,
-            error=str(exc),
-        )
+    """A development preview is never equivalent to live main by SHA alone."""
+    return UpdateStatus(get_local_commit(repo_root), None, "Pinned preview; choose a release manually.", False)
 
 
 def apply_update(repo_root: Path = REPO_ROOT) -> tuple[bool, str]:
-    """Fast-forward pull the latest commits from origin/main."""
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(repo_root), "pull", "--ff-only", "origin", REPO_BRANCH],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        out = (proc.stdout + "\n" + proc.stderr).strip()
-        if proc.returncode == 0:
-            return True, out or "Updated successfully. Restart MoBox to use the new version."
-        return False, out or "Could not fast-forward update."
-    except (OSError, subprocess.SubprocessError) as exc:
-        return False, str(exc)
+    return False, "Pinned preview: open the release page and choose your version. No Git changes were made."

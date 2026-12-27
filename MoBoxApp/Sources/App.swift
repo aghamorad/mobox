@@ -23,20 +23,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        model.startBackendIfNeeded()
         buildMenuBar()
         buildWindow()
         NSApp.activate(ignoringOtherApps: true)
 
         Task {
-            await model.refresh(forceScan: true)
-            await model.checkForUpdate()
+            await model.refresh()
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard model.hasEngine else { return .terminateNow }
+        Task {
+            do {
+                try await model.quiesceBeforeRestart()
+                model.stopBackend()
+                sender.reply(toApplicationShouldTerminate:true)
+            } catch {
+                model.notice = error.localizedDescription
+                showWindow()
+                sender.reply(toApplicationShouldTerminate:false)
+            }
+        }
+        return .terminateLater
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         model.stopBackend()
     }
+
+    func windowWillClose(_ notification: Notification) { model.setProgressVisible(false) }
+    func windowDidMiniaturize(_ notification: Notification) { model.setProgressVisible(false) }
+    func windowDidDeminiaturize(_ notification: Notification) { model.setProgressVisible(true) }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
@@ -70,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func showWindow() {
+        model.setProgressVisible(true)
         if window == nil { buildWindow() }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -98,8 +117,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         head.isEnabled = false
         menu.addItem(head)
 
-        let phoneItem = NSMenuItem(title: "Phone Web App: \(model.phoneWebURL)", action: #selector(openPhoneWeb), keyEquivalent: "")
+        let phoneItem = NSMenuItem(title: "Open paired phone controls", action: #selector(openPhoneWeb), keyEquivalent: "")
         phoneItem.target = self
+        phoneItem.isEnabled = model.phoneWebURL != nil
         menu.addItem(phoneItem)
         menu.addItem(.separator())
 
@@ -137,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func openPhoneWeb() {
-        if let url = URL(string: model.phoneWebURL) {
+        if let link = model.phoneWebURL, let url = URL(string:link) {
             NSWorkspace.shared.open(url)
         }
     }

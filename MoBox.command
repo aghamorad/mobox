@@ -1,4 +1,4 @@
 #!/bin/bash
-set -euo pipefail
+set -eu
 cd "$(dirname "$0")"
 exec python3 -m fixer

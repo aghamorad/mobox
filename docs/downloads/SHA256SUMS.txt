@@ -1,2 +1,0 @@
-e805554e4421f309ca50657f3d9d228e3c2ce42402f22cda21adee11458cddd3  MoBox-Mac-universal.zip
-3b4bbececc707b276a6f64096bb3e1410c0a088495b7b20fae2c7e8876a46aae  MoBox.apk

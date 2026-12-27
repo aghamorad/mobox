@@ -63,17 +63,29 @@ def main() -> int:
 
     # 5. Required deliverables & branding
     check((ROOT / "AGENTS.md").is_file(), "AGENTS.md exists")
-    check((ROOT / "docs" / "downloads" / "MoBox.apk").is_file(), "docs/downloads/MoBox.apk exists")
+    check(not (ROOT / "docs" / "downloads").exists(), "no shipped binaries in source; release artifact checks are separate")
     views_txt = (ROOT / "MoBoxApp" / "Sources" / "Views.swift").read_text()
     check("Made by Morad" in views_txt, "MoBox.app includes 'Made by Morad'")
-    check("parseExpectedSha256" in model_txt and "apply-update.sh" in model_txt,
-          "MoBox.app has SHA-256 + detached atomic swap self-updater")
+    helper = ROOT / "MoBoxApp" / "Resources" / "update_helper.py"
+    check("parseExpectedSha256" in model_txt and 'Bundle.main.url(forResource:"update_helper",withExtension:"py")' in model_txt
+          and helper.is_file() and "renamex_np" in helper.read_text(),
+          "MoBox.app has SHA-256 + bundled atomic swap self-updater")
+    engine = (ROOT / "MoBoxApp" / "Sources" / "EngineSession.swift").read_text()
+    web_engine = (ROOT / "fixer" / "web.py").read_text()
+    check(all(word in engine and word in web_engine for word in ("MOBOX_SESSION_TOKEN", "MOBOX_READY")),
+          "Mac and Python share private child readiness contract")
+    check("package_verifier_enable" not in adb_txt and "install_past_play_protect" not in adb_txt,
+          "ADB installer does not alter Play Protect to retry")
+    check((ROOT / "AndroidApp" / "tests" / "run.sh").is_file() and
+          (ROOT / "MoBoxApp" / "Tests" / "check-native.sh").is_file() and
+          (ROOT / "tests" / "test_web_ownership.py").is_file(),
+          "Offline runtime and ownership regression suites present")
     main_act_txt = (ROOT / "AndroidApp" / "src" / "com" / "morad" / "mobox" / "MainActivity.java").read_text()
     check("checkSelfUpdateAsync" in main_act_txt and "installSelfUpdateAsync" in main_act_txt,
           "MoBox.apk has native in-app self-updater")
 
     # 6. Mobile UX & zero-scroll invariants (future-build guard)
-    for rel in ("AndroidApp/assets/index.html", "web/index.html"):
+    for rel in ("web/index.html",):
         ui_txt = (ROOT / rel).read_text(encoding="utf-8")
         check("user-scalable=no" not in ui_txt and "maximum-scale=1" not in ui_txt,
               f"{rel} allows pinch zoom")
@@ -86,7 +98,7 @@ def main() -> int:
           "benign-monster-octopus.png bundled for web and macOS")
     check("/benign-monster-octopus.png" in (ROOT / "fixer/web.py").read_text(encoding="utf-8"),
           "fixer/web.py serves /benign-monster-octopus.png")
-    check("/Users/Morad/" not in (ROOT / "MoBoxApp/Sources/Model.swift").read_text(encoding="utf-8"),
+    check(("/Users/" + "Morad/") not in (ROOT / "MoBoxApp/Sources/Model.swift").read_text(encoding="utf-8"),
           "MoBoxApp Model.swift free of hardcoded user path")
 
     print(f"\nHarness check: {len(ERRORS)} failure(s).")

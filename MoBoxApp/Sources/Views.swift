@@ -36,6 +36,8 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 // MARK: - Root
 
 struct RootView: View {
+    private static let creditMark: NSImage? = Bundle.main.url(forResource:"benign-monster-octopus",withExtension:"png")
+        .flatMap { NSImage(contentsOf:$0) }
     @EnvironmentObject private var model: AppModel
     @State private var selection: SidebarSection? = .home
     @State private var showUpdateAlert = false
@@ -89,8 +91,7 @@ struct RootView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         HStack(spacing: 3.5) {
-                            if let url = Bundle.main.url(forResource: "benign-monster-octopus", withExtension: "png"),
-                               let img = NSImage(contentsOf: url) {
+                            if let img = Self.creditMark {
                                 Image(nsImage: img)
                                     .renderingMode(.template)
                                     .resizable()
@@ -319,10 +320,10 @@ struct HomeView: View {
             InfoBox(
                 title: "What the setup button actually does",
                 text: "It reads your box's processor (32-bit or 64-bit), installs any missing "
-                    + "core apps (Hume home screen, TV Live, SmartTube, TV Bro, SlamVision, "
+                    + "core apps (TV Live, SmartTube, TV Bro, "
                     + "MATVT mouse helper, and Aerial Views 4K Space & Nature slideshow), "
                     + "stops your TV from locking the box in Android 9's deep-sleep coma, "
-                    + "and sets Hume as the home screen. Safe to run again at any time."
+                    + "and sets Hume as the home screen only if separately installed. No channel list is included."
             )
         }
     }
@@ -432,18 +433,18 @@ struct HomeView: View {
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Connect to your box").font(.headline)
-                Text("MoBox scans your Wi-Fi automatically. If your box is on a different address, type its IP below (found on the TV under Settings → Network → Wi-Fi).")
+                Text("Choose Scan Wi-Fi to look for your box. If your box is on a different address, type its IP below (found on the TV under Settings → Network → Wi-Fi).")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 10) {
-                    TextField("192.168.0.117", text: $model.manualIP)
+                    TextField("TV IP address", text: $model.manualIP)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 180)
                     Button("Connect") {
                         Task { await model.connectManual() }
                     }
                     .controlSize(.large)
-                    Button("Scan Wi-Fi Again") {
+                    Button("Scan Wi-Fi") {
                         Task { await model.refresh(forceScan: true) }
                     }
                     .controlSize(.large)
@@ -490,7 +491,7 @@ struct HomeView: View {
                 InfoRow(label: "HDMI Audio Volume", value: fw.media_volume != nil ? "\(fw.media_volume!)/\(fw.media_volume_max)" + (fw.audio_full_volume ? " (Full)" : " (Low)") : "—")
                 InfoRow(label: "Paired Bluetooth", value: fw.bonded_bluetooth.isEmpty ? "None" : fw.bonded_bluetooth.joined(separator: ", "))
                 InfoRow(label: "4K Space & Nature", value: fw.aerialviews_active ? "On (5 min idle)" : "Off")
-                InfoRow(label: "Phone web control", value: model.phoneWebURL)
+                InfoRow(label: "Phone web control", value: model.phoneWebURL == nil ? "Off" : "Sharing")
             }
         }
     }
@@ -728,12 +729,12 @@ struct AppsView: View {
                                 }
                                 .controlSize(.large)
                             }
-                            Button(app.installed ? "Reinstall" : "Install") {
+                            Button(app.download_url.isEmpty ? "Separate install" : (app.installed ? "Reinstall" : "Install")) {
                                 Task { await model.performAction("install_app", extra: ["app": app.key]) }
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
-                            .disabled(model.status.busy)
+                            .disabled(model.status.busy || app.download_url.isEmpty)
                         }
                     }
                 }
@@ -915,58 +916,53 @@ struct PhoneView: View {
                 subtitle: "Use your iPhone or Android phone on the couch to set up the box or drive it as a remote."
             )
 
-            ScopeNote("Runs locally on your home Wi-Fi while MoBox is open. No account, no cloud server.")
-
+            ScopeNote("Phone sharing is off until you start it. Only share the pairing code with people you trust on your Wi-Fi.")
             Card {
-                HStack(alignment: .center, spacing: 24) {
-                    if let qr = makeQRCode(from: model.phoneWebURL) {
-                        Image(nsImage: qr)
-                            .interpolation(.none)
-                            .resizable()
-                            .frame(width: 148, height: 148)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    }
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Point your phone's camera at the square")
-                            .font(.headline)
-                        Text(model.phoneWebURL)
-                            .font(.system(size: 18, weight: .semibold, design: .monospaced))
-                            .textSelection(.enabled)
-                        Text("Opens the phone-sized version of MoBox with Simple Setup, Advanced app control, and a full couch remote.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                        HStack(spacing: 10) {
-                            Button("Open in Browser") {
-                                if let url = URL(string: model.phoneWebURL) {
-                                    NSWorkspace.shared.open(url)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
-
-                            Button("Copy Address") {
+                if let link = model.phoneWebURL {
+                    HStack(spacing:24) {
+                        PhonePairingQR(link:link)
+                        VStack(alignment:.leading,spacing:12) {
+                            Text("Scan with your phone’s camera").font(.headline)
+                            Text("This code controls your TV. Stop sharing to expire it.").foregroundStyle(.secondary)
+                            Button("Copy pairing link") {
                                 NSPasteboard.general.clearContents()
-                                NSPasteboard.general.setString(model.phoneWebURL, forType: .string)
-                                model.notice = "Copied \(model.phoneWebURL)"
+                                NSPasteboard.general.setString(link,forType:.string)
+                                model.notice = "Private pairing link copied."
                             }
-                            .controlSize(.large)
+                            Button("Open in Browser") { if let url = URL(string:link) { NSWorkspace.shared.open(url) } }
+                            Button("Stop Phone Sharing") { Task { await model.setSharing(false) } }
                         }
                     }
+                } else {
+                    Button("Start Phone Sharing") { Task { await model.setSharing(true) } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(model.switchingSharing || model.status.busy)
                 }
             }
         }
     }
+}
 
-    private func makeQRCode(from string: String) -> NSImage? {
-        let context = CIContext()
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(string.utf8)
-        filter.correctionLevel = "M"
-        guard let output = filter.outputImage else { return nil }
-        let scaled = output.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        guard let cgimg = context.createCGImage(scaled, from: scaled.extent) else { return nil }
-        return NSImage(cgImage: cgimg, size: NSSize(width: 148, height: 148))
+private struct PhonePairingQR: View {
+    let link: String
+    @State private var image: NSImage?
+    var body: some View {
+        Group {
+            if let image { Image(nsImage:image).interpolation(.none).resizable() }
+            else { ProgressView() }
+        }
+        .frame(width:148,height:148)
+        .accessibilityLabel("Private phone pairing code")
+        .task(id:link) {
+            let frame = await Task.detached {
+                let filter = CIFilter.qrCodeGenerator()
+                filter.message = Data(link.utf8); filter.correctionLevel = "M"
+                guard let output = filter.outputImage else { return nil as CGImage? }
+                let scaled = output.transformed(by:CGAffineTransform(scaleX:8,y:8))
+                return CIContext().createCGImage(scaled,from:scaled.extent)
+            }.value
+            if !Task.isCancelled { image = frame.map { NSImage(cgImage:$0,size:NSSize(width:148,height:148)) } }
+        }
     }
 }
 
@@ -984,7 +980,7 @@ struct ScopeView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     ScopeRow(
                         label: "What it changes on the box",
-                        value: "Installs the apps you pick (Hume Launcher, TV Bro 3.0.5 geckoExcluded, TV Live, SmartTube, SlamVision, MATVT, Aerial Views), enables MATVT's accessibility service and Aerial Views' 5-minute 4K slideshow, and sets hdmi_control_auto_device_off_enabled=0 and sleep_timeout=-1 so turning off the TV never traps the box in deep sleep."
+                        value: "Installs the apps you pick (TV Bro, TV Live, SmartTube, MATVT and Aerial Views; Hume and the MoBox companion must be installed separately), enables MATVT's accessibility service and Aerial Views' 5-minute 4K slideshow, and sets hdmi_control_auto_device_off_enabled=0 and sleep_timeout=-1 so turning off the TV never traps the box in deep sleep."
                     )
                     Divider()
                     ScopeRow(

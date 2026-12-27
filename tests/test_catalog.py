@@ -39,7 +39,7 @@ class CatalogIntegrity(unittest.TestCase):
         for app in catalog.APPS:
             with self.subTest(app=app.key):
                 self.assertTrue(
-                    app.asset or app.arch_assets or app.url,
+                    (app.kind == "installed" and not app.url and not app.asset) or app.asset or app.arch_assets or app.url,
                     f"{app.key} has nothing to download",
                 )
 
@@ -51,10 +51,11 @@ class CatalogIntegrity(unittest.TestCase):
                     # component must reference its own package
                     self.assertTrue(app.component.startswith(app.package + "/"))
 
-    def test_playlists_are_https(self):
-        for name, url in catalog.IPTV_PLAYLISTS.items():
-            with self.subTest(playlist=name):
-                self.assertTrue(url.startswith("https://"))
+    def test_no_catalogued_streams(self):
+        self.assertFalse(hasattr(catalog, "IPTV_PLAYLISTS"))
+        for key in ("hume", "mobox"):
+            self.assertEqual(catalog.APPS_BY_KEY[key].kind, "installed")
+            self.assertIsNone(catalog.APPS_BY_KEY[key].url)
 
 
 class AssetSelection(unittest.TestCase):

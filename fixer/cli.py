@@ -45,7 +45,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Do NOT clear the recommendation cache.")
     g2.add_argument("--no-home", action="store_true", help="Do NOT set Hume as the home screen.")
     g2.add_argument("--wallpaper", metavar="FILE", help="Push an image and use it as wallpaper.")
-    g2.add_argument("--iptv", metavar="URL", help="Push an M3U playlist to /sdcard/Download.")
+    g2.add_argument("--iptv", metavar="LOCAL_FILE", help="Copy your own local M3U file to the selected TV (no download or playback).")
     g2.add_argument("--cache", metavar="DIR", help="Where to keep downloaded APKs.")
     return p
 
@@ -150,7 +150,7 @@ def main(argv=None) -> int:
         clear_recommendations=not args.no_clear_recommendations,
         set_home=not args.no_home,
         push_iptv=bool(args.iptv),
-        iptv_playlist=args.iptv or catalog.IPTV_PLAYLISTS["All channels"],
+        iptv_playlist=args.iptv or "",
         wallpaper=Path(args.wallpaper) if args.wallpaper else None,
     )
 

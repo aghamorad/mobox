@@ -8,7 +8,10 @@ dist/
 .DS_Store
 *.apk
 *.m3u
-!playlists/world.m3u
+*.m3u8
+*.zip
+*.jks
+*.keystore
 *.log
 .pytest_cache/
 

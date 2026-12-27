@@ -4,6 +4,9 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
+import android.app.UiModeManager;
+import android.content.res.Configuration;
+import android.content.pm.PackageManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -78,6 +81,7 @@ public class KeepAwakeService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!isTelevision(this)) { stopSelf(); return; }
         powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         startForegroundCompat();
         acquireLocks();
@@ -98,6 +102,7 @@ public class KeepAwakeService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!isTelevision(this)) { stopSelf(); return START_NOT_STICKY; }
         acquireLocks();
         if (intent != null && intent.getBooleanExtra("force_volume", false)) {
             enforceFullMediaVolume();
@@ -227,7 +232,14 @@ public class KeepAwakeService extends Service {
         }
     }
 
+    static boolean isTelevision(Context ctx) {
+        UiModeManager mode = (UiModeManager) ctx.getSystemService(Context.UI_MODE_SERVICE);
+        return (mode != null && mode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION)
+                || ctx.getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+    }
+
     public static void ensureStarted(Context ctx) {
+        if (!isTelevision(ctx)) return;
         Intent i = new Intent(ctx, KeepAwakeService.class);
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

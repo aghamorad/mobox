@@ -1,23 +1,23 @@
-"""MoBox Phone-Side & Browser Web App Server.
+"""MoBox paired phone and browser companion.
 
-Serves the mobile-first MoBox web interface on your home Wi-Fi (default port 8765)
-so any iPhone, Android phone, iPad, or browser on the couch can:
-  - Auto-discover the Mi Box / Android TV box and inspect its exact model,
-    firmware, 32-bit/64-bit CPU architecture, HDMI-CEC sleep health, and apps
-  - Run the 1-tap Simple (75-Year-Old Mode) All-in-One Setup
-  - Use the Advanced (35-Year-Old Mode) per-app installer, debloater, and tweaks
-  - Drive the TV from the couch with a built-in Phone D-Pad Remote, 1-tap App
-    Launcher, 4K Space & Nature Slideshow trigger, and Bluetooth Mouse pairing
+The default server is loopback-only. Sharing requires an explicit private Wi-Fi
+listener and an ephemeral pairing link. Opening a page reads a snapshot; only
+an authenticated, intentional command checks or changes a selected TV.
 """
 
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import re
+import secrets
+import shlex
 import os
 import socket
 import threading
 import time
+from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Optional
@@ -25,9 +25,9 @@ from urllib.parse import urlparse
 
 from . import __version__, catalog
 from .adb import Adb, AdbError
-from .discover import FirmwareReport, discover_miboxes, inspect_firmware
-from .downloader import pick_asset, resolve_url
-from .tasks import Fixer, Plan
+from .discover import FirmwareReport, inspect_firmware
+from .downloader import resolve_url
+from .tasks import Fixer, Plan, Result
 from .updater import check_for_updates, get_local_commit
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -71,14 +71,21 @@ def get_lan_ip() -> str:
 
 class MoBoxWebState:
     def __init__(self) -> None:
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
+        self.operation = threading.Lock()
+        self.draining = False
+        self.result_ok: Optional[bool] = None
+        self.commit = "local"
+        self.lan_ip = "127.0.0.1"
+        self.disabled = frozenset()
+        self.disabled_known = False
         self.adb: Optional[Adb] = None
         self.fw: Optional[FirmwareReport] = None
         self.busy: bool = False
         self.step_idx: int = 0
         self.step_total: int = 5
         self.step_label: str = "Ready"
-        self.logs: list[str] = []
+        self.logs: deque[str] = deque(maxlen=250)
         self.last_refresh: float = 0.0
         self.cache_dir = Path(
             os.environ.get("MIBOX_FIXER_CACHE")
@@ -87,47 +94,74 @@ class MoBoxWebState:
 
     def log(self, line: str) -> None:
         with self.lock:
-            self.logs.append(line)
-            if len(self.logs) > 250:
-                self.logs = self.logs[-250:]
+            # A verbose helper must not retain an unbounded line in a visible progress log.
+            self.logs.append(line if len(line) <= 2048 else line[:2047] + "…")
 
-    def ensure_connected(self, force_scan: bool = False) -> tuple[Optional[Adb], Optional[FirmwareReport]]:
-        if self.adb and self.fw and not force_scan and (time.time() - self.last_refresh < 12):
-            return self.adb, self.fw
+    def clear_device(self) -> None:
+        with self.lock:
+            self.adb = self.fw = None
+            self.disabled = frozenset()
+            self.disabled_known = False
+            self.last_refresh = 0
+
+    def inspect_selected(self, adb: Adb) -> None:
+        """Publish one complete, explicitly requested read; never substitute a target."""
         try:
-            adb = self.adb or Adb()
-            if not adb.serial or force_scan:
-                ready = [
-                    d for d in Adb.devices(adb.binary, server_port=adb.server_port)
-                    if d.is_ready and "Quest" not in d.model
-                ]
-                if ready:
-                    adb.serial = ready[0].serial
-                else:
-                    boxes = discover_miboxes()
-                    connected = False
-                    for b in boxes:
-                        if b.has_adb and adb.connect(b.ip):
-                            connected = True
-                            break
-                    if not connected:
-                        from .discover import _arp_candidates
-                        for ip in _arp_candidates():
-                            if adb.connect(ip, timeout=4):
-                                break
-            if adb.serial:
-                fw = inspect_firmware(adb)
-                with self.lock:
-                    self.adb = adb
-                    self.fw = fw
-                    self.last_refresh = time.time()
-                return adb, fw
-        except Exception as exc:  # noqa: BLE001
-            self.log(f"Connection check: {exc}")
-        return self.adb, self.fw
+            if "feature:android.software.leanback" not in adb.shell("pm list features", check=True).splitlines():
+                raise AdbError("The selected device is not reporting Android TV support.")
+            fw = inspect_firmware(adb)
+            if fw.model in ("", "Unknown") or fw.sdk in ("", "?"):
+                raise AdbError("The TV did not return a readable model and firmware.")
+            pkg_lines = adb.shell("pm list packages -d", timeout=10, check=True).splitlines()
+            disabled = frozenset(line[8:].strip() for line in pkg_lines if line.startswith("package:"))
+        except Exception:
+            self.clear_device()
+            raise
+        with self.lock:
+            self.adb, self.fw, self.disabled = adb, fw, disabled
+            self.disabled_known = True
+            self.last_refresh = time.time()
 
-    def to_dict(self, force_scan: bool = False) -> dict[str, Any]:
-        adb, fw = self.ensure_connected(force_scan=force_scan)
+    def connect_selected(self, host: str = "") -> None:
+        if host:
+            try:
+                ip = ipaddress.IPv4Address(host)
+            except ValueError:
+                raise ValueError("Enter the TV’s private IPv4 address without a port.") from None
+            if not any(ip in block for block in PRIVATE_NETWORKS):
+                raise ValueError("Enter the TV’s private Wi-Fi address.")
+            self.clear_device()
+            adb = Adb()
+            if not adb.connect(str(ip)):
+                raise AdbError("The selected TV did not connect.")
+        else:
+            with self.lock:
+                adb = self.adb
+            if adb is None:
+                # Read only already-paired known TV models; ambiguity requires a human choice.
+                adb = Adb()
+                matches = [d for d in Adb.devices(adb.binary, server_port=adb.server_port)
+                           if d.is_ready and d.model.upper().replace("_", "") in {"MIBOX4", "MIBOX3", "MIBOX", "MIBOXS"}]
+                if len(matches) != 1:
+                    raise AdbError("Enter the IP of the TV you want to control.")
+                adb.serial = matches[0].serial
+        self.inspect_selected(adb)
+
+    def progress(self) -> dict[str, Any]:
+        with self.lock:
+            return dict(busy=self.busy, step=self.step_idx, total=self.step_total,
+                        label=self.step_label, ok=self.result_ok, logs=list(self.logs)[-60:])
+
+    def set_step(self, i: int, n: int, text: str) -> None:
+        with self.lock:
+            self.step_idx, self.step_total, self.step_label = i, n, text
+
+    def to_dict(self) -> dict[str, Any]:
+        with self.lock:
+            adb, fw = self.adb, self.fw
+            disabled_set, known = self.disabled, self.disabled_known
+            progress = self.progress()
+            inspected = self.last_refresh
         abis = fw.abis if fw else ["armeabi-v7a"]
         apps_payload = []
         for a in catalog.APPS:
@@ -148,18 +182,6 @@ class MoBoxWebState:
                 "can_launch": bool(a.component),
             })
 
-        disabled_set: set[str] = set()
-        if adb and adb.serial:
-            try:
-                out = adb.shell("pm list packages -d", timeout=10)
-                disabled_set = {
-                    ln.replace("package:", "").strip()
-                    for ln in out.splitlines()
-                    if ln.startswith("package:")
-                }
-            except Exception:  # noqa: BLE001
-                pass
-
         bloat_payload = [
             {
                 "package": b.package,
@@ -169,23 +191,21 @@ class MoBoxWebState:
                 "default": b.default,
                 "danger": b.danger,
                 "disabled": b.package in disabled_set,
+                "state_known": known,
             }
             for b in catalog.BLOAT
         ]
 
         return {
             "version": __version__,
-            "commit": get_local_commit()[:7] or "local",
-            "lan_ip": get_lan_ip(),
+            "commit": self.commit,
+            "lan_ip": self.lan_ip,
+            "inspected_at": inspected,
             "connected": bool(adb and adb.serial and fw),
             "serial": adb.serial if adb else None,
-            "busy": self.busy,
-            "progress": {
-                "step": self.step_idx,
-                "total": self.step_total,
-                "label": self.step_label,
-            },
-            "logs": self.logs[-60:],
+            "busy": progress["busy"],
+            "progress": progress,
+            "logs": progress["logs"],
             "firmware": {
                 "model": fw.model,
                 "product": fw.product,
@@ -223,33 +243,38 @@ class MoBoxWebState:
 STATE = MoBoxWebState()
 
 
+PRIVATE_NETWORKS = tuple(ipaddress.IPv4Network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
 class MoBoxHTTPHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
-        return  # Keep terminal quiet
+        return
 
-    def _is_trusted_origin(self) -> bool:
-        if (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", "default-src 'self'; connect-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+        super().end_headers()
+
+    def error_json(self, message: str, status: int) -> None:
+        self._send_json({"ok": False, "error": message}, status)
+
+    def trusted(self, api: bool) -> bool:
+        hosts = self.headers.get_all("Host") or []
+        origin = self.headers.get_all("Origin") or []
+        if (len(hosts) != 1 or hosts[0] not in self.server.allowed_hosts
+                or (origin and origin != ["http://" + hosts[0]])
+                or self.headers.get("Sec-Fetch-Site") == "cross-site"):
+            self.error_json("This address or origin is not allowed.", 403)
             return False
-        origin = (self.headers.get("Origin") or "").strip()
-        if not origin or origin == "null":
-            return True
-        try:
-            ohost = (urlparse(origin).hostname or "").lower()
-            host = (self.headers.get("Host") or "").split(":")[0].lower()
-            if ohost == host:
-                return True
-            if ohost in ("127.0.0.1", "localhost", "::1"):
-                return True
-            # Allow RFC1918 private LAN IPs for the couch phone web companion on home Wi-Fi
-            if ohost.startswith(("192.168.", "10.")):
-                return True
-            if ohost.startswith("172."):
-                parts = ohost.split(".")
-                if len(parts) == 4 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
-                    return True
-            return False
-        except Exception:
-            return False
+        if api:
+            auth = self.headers.get_all("Authorization") or []
+            if len(auth) != 1 or not secrets.compare_digest(auth[0].encode("latin-1"), ("Bearer " + self.server.session_token).encode("ascii")):
+                self.error_json("Reopen the private link from MoBox on your Mac.", 401)
+                return False
+        return True
 
     def _send_json(self, data: dict[str, Any], status: int = 200) -> None:
         raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -276,6 +301,8 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
+        if not self.trusted(parsed.path.startswith("/api/")):
+            return
         if parsed.path in ("/", "/index.html"):
             self._send_file(WEB_DIR / "index.html", "text/html; charset=utf-8")
         elif parsed.path == "/icon.png":
@@ -283,16 +310,12 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
         elif parsed.path == "/benign-monster-octopus.png":
             self._send_file(WEB_DIR / "benign-monster-octopus.png", "image/png")
         elif parsed.path == "/api/status":
-            force = "scan=1" in (parsed.query or "")
-            self._send_json(STATE.to_dict(force_scan=force))
+            if parsed.query:
+                self.error_json("Use the explicit scan button.", 405)
+            else:
+                self._send_json(STATE.to_dict())
         elif parsed.path == "/api/progress":
-            self._send_json({
-                "busy": STATE.busy,
-                "step": STATE.step_idx,
-                "total": STATE.step_total,
-                "label": STATE.step_label,
-                "logs": STATE.logs[-60:],
-            })
+            self._send_json(STATE.progress())
         elif parsed.path == "/api/update-check":
             st = check_for_updates()
             self._send_json({
@@ -305,262 +328,277 @@ class MoBoxHTTPHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self) -> None:
-        if not self._is_trusted_origin():
-            self._send_json({"ok": False, "error": "Cross-site request blocked."}, 403)
+        path = urlparse(self.path).path
+        if not self.trusted(True):
             return
-        parsed = urlparse(self.path)
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        body: dict[str, Any] = {}
-        if length > 0:
-            try:
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
-            except Exception:  # noqa: BLE001
-                body = {}
-
-        if parsed.path == "/api/connect":
-            host = str(body.get("host", "")).strip()
-            if not host:
-                self._send_json({"ok": False, "error": "Please enter an IP address."}, 400)
-                return
-            try:
-                adb = Adb()
-                if adb.connect(host):
-                    fw = inspect_firmware(adb)
-                    with STATE.lock:
-                        STATE.adb = adb
-                        STATE.fw = fw
-                        STATE.last_refresh = time.time()
-                    STATE.log(f"Connected to {fw.model} at {adb.serial}")
-                    self._send_json({"ok": True, "state": STATE.to_dict()})
-                else:
-                    self._send_json({"ok": False, "error": f"Could not connect to {host} on port 5555."})
-            except Exception as exc:  # noqa: BLE001
-                self._send_json({"ok": False, "error": str(exc)})
+        if path not in {"/api/connect", "/api/scan", "/api/simple-setup", "/api/action", "/api/quiesce"}:
+            self.error_json("Unknown command.", 404)
             return
-
-        if parsed.path == "/api/simple-setup":
-            if STATE.busy:
-                self._send_json({"ok": False, "error": "Setup is already running."})
-                return
-            adb, _ = STATE.ensure_connected()
-            if not adb or not adb.serial:
-                self._send_json({"ok": False, "error": "No Mi Box connected yet."})
-                return
-
-            STATE.busy = True
-            STATE.step_idx = 0
-            STATE.step_total = 5
-            STATE.step_label = "Starting MoBox All-in-One Setup..."
-
-            def worker() -> None:
-                try:
-                    fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
-
-                    def prog(i: int, t: int, lbl: str) -> None:
-                        STATE.step_idx = i
-                        STATE.step_total = t
-                        STATE.step_label = lbl
-
-                    results = fixer.do_mobox_simple_setup(progress=prog)
-                    STATE.fw = inspect_firmware(adb)
-                    STATE.last_refresh = time.time()
-                    good = sum(1 for r in results if r.ok)
-                    STATE.step_label = f"All done! ({good}/{len(results)} steps completed)"
-                except Exception as exc:  # noqa: BLE001
-                    STATE.log(f"Error: {exc}")
-                    STATE.step_label = f"Setup paused: {exc}"
-                finally:
-                    STATE.busy = False
-
-            threading.Thread(target=worker, daemon=True).start()
-            self._send_json({"ok": True})
+        if self.headers.get_content_type() != "application/json":
+            self.error_json("A JSON request is required.", 415)
             return
-
-        if parsed.path == "/api/action":
-            adb, _ = STATE.ensure_connected()
-            if not adb or not adb.serial:
-                self._send_json({"ok": False, "error": "Connect to your Mi Box first."})
-                return
-            kind = str(body.get("kind", ""))
-
-            if kind == "key":
-                key_name = str(body.get("key", "")).upper()
-                code = REMOTE_KEYCODES.get(key_name)
-                if not code:
-                    self._send_json({"ok": False, "error": f"Unknown key {key_name}"})
-                    return
-                ok = adb.shell_ok(f"input keyevent {code}")
-                self._send_json({"ok": ok})
-                return
-
-            if kind == "pointer":
-                msg = str(body.get("cmd", "")).strip()
-                host = (adb.serial or "").split(":")[0]
-                if not host or not msg:
-                    self._send_json({"ok": False})
-                    return
-                sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                try:
-                    sock.sendto(msg.encode("utf-8"), (host, 8766))
-                finally:
-                    sock.close()
-                self._send_json({"ok": True})
-                return
-
-            if kind == "text":
-                raw_text = str(body.get("text", ""))
-                if not raw_text:
-                    self._send_json({"ok": False, "error": "Nothing to type."})
-                    return
-                # Android `input text` treats %s as space; strip unsafe shell chars
-                safe = "".join(ch for ch in raw_text if 32 <= ord(ch) < 127)
-                escaped = safe.replace("\\", "\\\\").replace(" ", "%s").replace("'", "\\'").replace('"', '\\"').replace("&", "\\&").replace(";", "\\;")
-                ok = adb.shell_ok(f"input text {escaped}")
-                self._send_json({"ok": ok, "message": "Sent text to TV" if ok else "Could not type text"})
-                return
-
-            if kind == "slideshow":
-                adb.enable_aerial_views_screensaver()
-                ok = adb.start_screensaver_now()
-                STATE.log("Started 4K Space & Nature slideshow on TV.")
-                self._send_json({"ok": ok, "message": "4K Space & Nature slideshow started on TV!"})
-                return
-
-            if kind == "bluetooth":
-                ok = adb.open_bluetooth_settings()
-                STATE.log("Started Apple Magic Mouse Classic Bluetooth scan (auto PIN 0000) on TV.")
-                self._send_json({"ok": ok, "message": "Magic Mouse scanner opened on your TV (auto PIN 0000). Make sure the mouse green light is blinking!"})
-                return
-
-            if kind == "tv_accessories":
-                ok = adb.open_tv_accessories()
-                STATE.log("Opened Android TV Accessories screen on TV.")
-                self._send_json({"ok": ok, "message": "Android TV Accessories screen opened on your TV."})
-                return
-
-            if kind in ("max_volume", "set_volume"):
-                level = 15 if kind == "max_volume" else int(body.get("level", 15))
-                ok = adb.set_media_volume(level)
-                STATE.fw = inspect_firmware(adb)
-                STATE.log(f"Set Mi Box HDMI media volume to {level}/15.")
-                self._send_json({"ok": ok, "message": f"Mi Box HDMI audio volume set to {level}/15!"})
-                return
-
-            if kind == "tv_wake_fix":
-                fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
-                fixer.do_tune(Plan(tune_animations=True, stay_awake=True, clear_recommendations=False, set_home=False))
-                STATE.fw = inspect_firmware(adb)
-                self._send_json({"ok": True, "message": "TV-remote auto-wake & Never-Sleep protection applied!"})
-                return
-
-            if kind == "enable_matvt":
-                ok = adb.enable_matvt_service()
-                STATE.fw = inspect_firmware(adb)
-                self._send_json({"ok": ok, "message": "MATVT Mouse & Scroll Helper activated!"})
-                return
-
-            if kind == "launch_app":
-                key = str(body.get("app", ""))
-                app = catalog.APPS_BY_KEY.get(key)
-                if not app or not app.component:
-                    self._send_json({"ok": False, "error": "App cannot be launched directly."})
-                    return
-                ok = adb.launch(app.component)
-                STATE.log(f"Launched {app.title} on TV.")
-                self._send_json({"ok": ok, "message": f"Opened {app.title} on your TV."})
-                return
-
-            if kind == "set_home":
-                key = str(body.get("app", "hume"))
-                fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
-                res = fixer.do_set_home(key)
-                self._send_json({"ok": res.ok, "message": res.message})
-                return
-
-            if kind == "install_app":
-                key = str(body.get("app", ""))
-                if STATE.busy or key not in catalog.APPS_BY_KEY:
-                    self._send_json({"ok": False, "error": "Busy or unknown app."})
-                    return
-                STATE.busy = True
-                app_title = catalog.APPS_BY_KEY[key].title
-                STATE.step_label = f"Installing {app_title}..."
-
-                def worker() -> None:
-                    try:
-                        fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
-                        fixer.do_install([key])
-                        if key == "matvt":
-                            fixer.do_enable_matvt()
-                        elif key == "aerialviews":
-                            fixer.do_enable_aerialviews()
-                        STATE.fw = inspect_firmware(adb)
-                        STATE.step_label = f"Installed {app_title}."
-                    finally:
-                        STATE.busy = False
-
-                threading.Thread(target=worker, daemon=True).start()
-                self._send_json({"ok": True, "message": f"Installing {app_title}..."})
-                return
-
-            if kind == "toggle_package":
-                pkg = str(body.get("package", ""))
-                disable = bool(body.get("disable", True))
-                ok, detail = adb.disable(pkg) if disable else adb.enable(pkg)
-                STATE.log(f"{'Disabled' if disable else 'Restored'} {pkg}: {detail}")
-                self._send_json({"ok": ok, "message": detail})
-                return
-
-            if kind == "debloat_safe":
-                if STATE.busy:
-                    self._send_json({"ok": False, "error": "Busy"})
-                    return
-                STATE.busy = True
-                STATE.step_label = "Disabling safe bloatware..."
-
-                def worker() -> None:
-                    try:
-                        fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
-                        pkgs = [b.package for b in catalog.BLOAT if b.default and not b.danger]
-                        fixer.do_debloat(pkgs)
-                        STATE.step_label = "Safe debloat complete."
-                    finally:
-                        STATE.busy = False
-
-                threading.Thread(target=worker, daemon=True).start()
-                self._send_json({"ok": True, "message": "Disabling safe bloatware..."})
-                return
-
-        self.send_error(404)
-
-
-def start_background_server(preferred_port: int = 8765) -> tuple[ThreadingHTTPServer, int]:
-    """Start the MoBox Phone Web Server on a daemon thread and return (server, port)."""
-    for port in range(preferred_port, preferred_port + 15):
+        lengths = self.headers.get_all("Content-Length") or []
+        if len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,6}", lengths[0]) or self.headers.get("Transfer-Encoding"):
+            self.error_json("A bounded request length is required.", 400)
+            return
+        length = int(lengths[0])
+        if length > 8192:
+            self.error_json("Request is too large.", 413)
+            return
         try:
-            httpd = ThreadingHTTPServer(("0.0.0.0", port), MoBoxHTTPHandler)
-            t = threading.Thread(target=httpd.serve_forever, daemon=True)
-            t.start()
-            return httpd, port
-        except OSError:
-            continue
-    raise RuntimeError("Could not bind a local port for the MoBox Phone Web App.")
+            raw = self.rfile.read(length)
+            if len(raw) != length:
+                raise ValueError
+            body = json.loads(raw)
+            if not isinstance(body, dict):
+                raise ValueError
+        except (ValueError, RecursionError, OSError):
+            self.error_json("Expected one JSON object.", 400)
+            return
+        if not STATE.operation.acquire(blocking=False):
+            self.error_json("Another operation is in progress.", 409)
+            return
+        handed_to_worker = False
+        try:
+            # Atomically deny future commands before the native owner restarts a child
+            # to change sharing mode. A cached "not busy" status alone is not a barrier.
+            if path == "/api/quiesce":
+                if self.server.server_address[0] != "127.0.0.1" or self.client_address[0] != "127.0.0.1":
+                    self.error_json("Only the Mac can stop this helper.", 403)
+                else:
+                    STATE.draining = True
+                    self._send_json({"ok": True})
+                return
+            if STATE.draining:
+                self.error_json("MoBox is restarting. Wait for the new session.", 409)
+                return
+            if path in {"/api/connect", "/api/scan"}:
+                if path == "/api/connect" and (not isinstance(body.get("host"), str) or not body["host"].strip()):
+                    raise ValueError("Enter the IP of your TV.")
+                STATE.connect_selected(body.get("host","").strip() if path == "/api/connect" else "")
+                st = STATE.to_dict()
+                self._send_json({"ok": True, "state": st} if path == "/api/connect" else {**st,"ok":True})
+                return
+            with STATE.lock:
+                adb = STATE.adb
+                matches_selection = bool(adb and STATE.fw and adb.serial and adb.serial == body.get("serial"))
+            if not matches_selection:
+                self.error_json("The selected TV changed. Refresh and choose it again.", 409)
+                return
+            kind = "simple_setup" if path == "/api/simple-setup" else body.get("kind")
+            if kind in {"simple_setup", "install_app", "debloat_safe"}:
+                if kind == "install_app" and body.get("app") not in catalog.APPS_BY_KEY:
+                    raise ValueError("Unknown app.")
+                with STATE.lock:
+                    STATE.busy = True
+                    STATE.result_ok = None
+                    STATE.set_step(0, 5 if kind == "simple_setup" else 1, "Starting…")
+                try:
+                    threading.Thread(target=self.worker, args=(adb,kind,body.get("app","")), daemon=True).start()
+                    handed_to_worker = True
+                except RuntimeError:
+                    with STATE.lock:
+                        STATE.busy = False
+                        STATE.result_ok = False
+                        STATE.step_label = "Could not start."
+                    raise
+                self._send_json({"ok": True, "queued": True, "message": "Started."}, 202)
+            else:
+                result = self.action(adb,kind,body)
+                self._send_json({"ok": result.ok, "message": result.message, **({} if result.ok else {"error":result.message})},
+                                200 if result.ok else 422)
+        except (ValueError, TypeError):
+            self.error_json("Invalid command or selection.", 400)
+        except Exception as exc:
+            message = str(exc) if isinstance(exc, AdbError) else "The TV did not confirm the requested operation."
+            self.error_json(message, 409)
+        finally:
+            if not handed_to_worker:
+                STATE.operation.release()
+
+    @staticmethod
+    def worker(adb: Adb, kind: str, key: str) -> None:
+        ok, label = False, "Operation failed. Refresh the TV and try again."
+        try:
+            fixer = Fixer(adb, STATE.cache_dir, report=STATE.log)
+            if kind == "simple_setup":
+                results = fixer.do_mobox_simple_setup(progress=STATE.set_step)
+            elif kind == "install_app":
+                results = list(fixer.do_install([key]))
+                if results and all(r.ok for r in results):
+                    if key == "matvt":
+                        results.append(fixer.do_enable_matvt())
+                    elif key == "aerialviews":
+                        results.append(fixer.do_enable_aerialviews())
+            else:
+                results = fixer.do_debloat([b.package for b in catalog.BLOAT if b.default and not b.danger])
+            failed = next((r.message for r in results if not r.ok), None)
+            ok = bool(results) and failed is None
+            label = "Completed." if ok else (failed or "No result was returned.")
+            if ok:
+                try:
+                    STATE.inspect_selected(adb)
+                except Exception:
+                    ok, label = False,"Operation finished but the TV state could not be verified."
+        except Exception:
+            pass
+        finally:
+            with STATE.lock:
+                STATE.result_ok, STATE.step_label, STATE.busy = ok, label, False
+                if ok:
+                    STATE.step_idx = STATE.step_total
+            STATE.operation.release()
+
+    @staticmethod
+    def action(adb: Adb, kind: str, body: dict[str, Any]) -> Result:
+        refresh = False
+        if kind == "key":
+            key = body.get("key")
+            if key not in REMOTE_KEYCODES:
+                raise ValueError
+            ok = adb.shell_ok(f"input keyevent {REMOTE_KEYCODES[key]}")
+        elif kind == "pointer":
+            msg = body.get("cmd")
+            if not isinstance(msg, str) or len(msg) > 80 or not re.fullmatch(r"(?:C|R|CENTER|M -?\d{1,4}(?:\.\d{1,3})? -?\d{1,4}(?:\.\d{1,3})?|S -?\d{1,4}(?:\.\d{1,3})?)", msg):
+                raise ValueError
+            host = ipaddress.IPv4Address((adb.serial or "").split(":")[0])
+            if not any(host in block for block in PRIVATE_NETWORKS):
+                raise ValueError
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.sendto(msg.encode("ascii"), (str(host), 8766))
+            return Result(True,"Pointer request sent; TV delivery is not confirmed.")
+        elif kind == "text":
+            text = body.get("text")
+            if not isinstance(text,str) or not text or len(text)>1024 or any(not 32 <= ord(c) < 127 for c in text) or "%s" in text:
+                raise ValueError
+            ok = adb.shell_ok("input text " + shlex.quote(text.replace(" ", "%s")))
+        elif kind == "slideshow":
+            ok = adb.enable_aerial_views_screensaver() and adb.start_screensaver_now()
+        elif kind == "bluetooth":
+            ok = adb.open_bluetooth_settings()
+        elif kind == "tv_accessories":
+            ok = adb.open_tv_accessories()
+        elif kind in {"max_volume", "set_volume"}:
+            level = 15 if kind == "max_volume" else body.get("level")
+            if type(level) is not int or not 0 <= level <= 15:
+                raise ValueError
+            ok = adb.set_media_volume(level)
+            refresh = True
+        elif kind == "tv_wake_fix":
+            results = Fixer(adb, STATE.cache_dir, report=STATE.log).do_tune(
+                Plan(tune_animations=True,stay_awake=True,clear_recommendations=False,set_home=False))
+            ok = bool(results) and all(r.ok for r in results)
+            refresh = True
+        elif kind == "enable_matvt":
+            ok = adb.enable_matvt_service()
+            refresh = True
+        elif kind == "launch_app":
+            app = catalog.APPS_BY_KEY.get(body.get("app"))
+            if not app or not app.component:
+                raise ValueError
+            ok = adb.launch(app.component)
+        elif kind == "set_home":
+            key = body.get("app")
+            if key not in catalog.APPS_BY_KEY:
+                raise ValueError
+            result = Fixer(adb, STATE.cache_dir, report=STATE.log).do_set_home(key)
+            return result
+        elif kind == "toggle_package":
+            pkg, disable = body.get("package"), body.get("disable")
+            item = catalog.BLOAT_BY_PACKAGE.get(pkg)
+            if not item or (disable and item.danger) or type(disable) is not bool:
+                raise ValueError
+            ok, _ = adb.disable(pkg) if disable else adb.enable(pkg)
+            refresh = True
+        else:
+            raise ValueError
+        if ok and refresh:
+            STATE.inspect_selected(adb)
+            if kind == "tv_wake_fix":
+                ok = bool(STATE.fw and STATE.fw.tv_wake_ready)
+            elif kind in {"max_volume","set_volume"}:
+                ok = bool(STATE.fw and STATE.fw.media_volume == level)
+            elif kind == "toggle_package":
+                ok = (pkg in STATE.disabled) == disable
+            elif kind == "enable_matvt":
+                ok = bool(STATE.fw and STATE.fw.matvt_active)
+        return Result(ok, "Request accepted." if ok else "The TV did not confirm the requested change.")
+
+
+class BoundedHTTPServer(ThreadingHTTPServer):
+    """Slow or overlapping clients cannot allocate an unbounded thread per request."""
+    def __init__(self, address, handler):
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(False):
+            self.shutdown_request(request)
+            return
+        try:
+            request.settimeout(8)
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
+def start_background_server(preferred_port: int = 8765, *, share=False, token=None) -> tuple[ThreadingHTTPServer, int]:
+    token = token if token is not None else secrets.token_urlsafe(32)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
+        raise ValueError("Invalid session token.")
+    lan = get_lan_ip() if share else "127.0.0.1"
+    if share and not any(ipaddress.IPv4Address(lan) in block for block in PRIVATE_NETWORKS):
+        raise ValueError("Private Wi-Fi is not available; sharing stayed off.")
+    # Two exact interfaces. No wildcard listen, port hunting, or public/VPN aliases.
+    httpd = BoundedHTTPServer(("127.0.0.1", preferred_port), MoBoxHTTPHandler)
+    port = httpd.server_port
+    servers = [httpd]
+    try:
+        if share:
+            servers.append(BoundedHTTPServer((lan, port), MoBoxHTTPHandler))
+        for srv in servers:
+            srv.session_token = token
+            srv.lan_ip = lan
+            srv.allowed_hosts = {f"{h}:{port}" for h in (("127.0.0.1","localhost") if srv is httpd else (lan,))}
+        STATE.commit = get_local_commit()[:7] or "local"
+        STATE.lan_ip = lan
+        httpd.phone_server = servers[1] if share else None
+        for srv in servers:
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        return httpd, port
+    except BaseException:
+        for srv in servers:
+            srv.server_close()
+        raise
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="MoBox Phone & Browser Web App Server")
-    parser.add_argument("--port", type=int, default=8765, help="TCP port (default 8765)")
+    parser = argparse.ArgumentParser(description="MoBox local web helper")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--share", action="store_true", help="explicitly share on trusted private Wi-Fi (HTTP, not encrypted)")
     args = parser.parse_args()
-    httpd, port = start_background_server(args.port)
-    lan = get_lan_ip()
-    print(f"MoBox Phone & Web App running at:")
-    print(f"  • On this Mac : http://127.0.0.1:{port}")
-    print(f"  • On your Phone (same Wi-Fi): http://{lan}:{port}")
+    managed = os.environ.get("MOBOX_SESSION_TOKEN")
+    httpd, port = start_background_server(args.port, share=args.share, token=managed)
+    if managed:
+        print(f"MOBOX_READY {port}", flush=True)
+    else:
+        print(f"Open this private link: http://{httpd.lan_ip}:{port}/#token={httpd.session_token}", flush=True)
     try:
-        while True:
-            time.sleep(3600)
+        threading.Event().wait()
     except KeyboardInterrupt:
-        httpd.shutdown()
+        pass
+    finally:
+        for srv in (httpd.phone_server, httpd):
+            if srv:
+                srv.shutdown()
+                srv.server_close()
     return 0
 
 

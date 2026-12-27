@@ -3,25 +3,40 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-HERE="$PWD"
-ROOT="$(cd .. && pwd)"
+HERE="$(pwd -P)"
+ROOT="$(cd .. && pwd -P)"
 NAME="MoBox"
-APP="$HERE/$NAME.app"
-
-if [ -d "$APP" ]; then
-    STAMP=$(date +%Y%m%d-%H%M%S)
-    mkdir -p "$HOME/.Trash"
-    mv "$APP" "$HOME/.Trash/$NAME $STAMP.app"
+OUT="${1:-$HERE/build}"
+git -C "$ROOT" diff --quiet HEAD -- && git -C "$ROOT" diff --cached --quiet HEAD -- || {
+    echo "Build requires clean tracked source; commit or use a clean checkout." >&2; exit 1;
+}
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd -P)"
+DEST="$OUT/MoBox.app"
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+    echo "Output already exists. Choose a new output directory; nothing was replaced." >&2
+    exit 1
 fi
-
-python3 "$HERE/make_icon.py"
-
+STAGE="$(mktemp -d "$OUT/.mobox-build.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/MoBox.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/engine"
-
-echo "Bundling MoBox Python engine & Phone Web App..."
-cp -R "$ROOT/fixer"     "$APP/Contents/Resources/engine/fixer"
-cp -R "$ROOT/web"       "$APP/Contents/Resources/engine/web"
-cp -R "$ROOT/playlists" "$APP/Contents/Resources/engine/playlists"
+echo "Bundling only versioned engine inputs..."
+python3 - "$ROOT" "$APP/Contents/Resources/engine" <<'PYTHON'
+import os, shutil, subprocess, sys
+from pathlib import Path
+root, out = map(Path, sys.argv[1:])
+paths = subprocess.check_output(["git","-C",str(root),"ls-files","-z","--","fixer","web"]).split(b"\0")
+for name in filter(None,paths):
+    relative = Path(os.fsdecode(name))
+    src = root/relative
+    if not src.is_file() or src.is_symlink() or src.resolve()!=src.absolute():
+        raise SystemExit("Engine source is not an ordinary local file: " + str(relative))
+    dest=out/relative
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copyfile(src,dest)
+PYTHON
+cp "$HERE/Resources/update_helper.py" "$APP/Contents/Resources/update_helper.py"
 cp "$HERE/icon-preview.png" "$APP/Contents/Resources/engine/MoBoxIcon.png"
 
 cp "$HERE/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
@@ -42,8 +57,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>           <string>MoBox</string>
     <key>CFBundleIconFile</key>              <string>AppIcon.icns</string>
     <key>CFBundlePackageType</key>           <string>APPL</string>
-    <key>CFBundleShortVersionString</key>    <string>2.3.1</string>
-    <key>CFBundleVersion</key>               <string>24</string>
+    <key>CFBundleShortVersionString</key>    <string>2.3.2</string>
+    <key>CFBundleVersion</key>               <string>25</string>
     <key>MoBoxBuildCommit</key>              <string>${COMMIT}</string>
     <key>MoBoxBuildDate</key>                <string>${BUILD_DATE}</string>
     <key>LSMinimumSystemVersion</key>        <string>13.0</string>
@@ -53,28 +68,35 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>MoBox discovers your Mi Box or Android TV on your home Wi-Fi and serves the Phone Web App on your local network.</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsArbitraryLoads</key>    <true/>
+        <key>NSAllowsLocalNetworking</key>    <true/>
     </dict>
 </dict>
 </plist>
 PLIST
 
 echo "Compiling Universal macOS Binary (arm64 + x86_64)..."
-mkdir -p "$HERE/.build"
+mkdir -p "$STAGE/arch"
 for arch in arm64 x86_64; do
     swiftc -O \
         -swift-version 5 \
         -parse-as-library \
         -target "$arch-apple-macos13.0" \
-        -o "$HERE/.build/MoBox-$arch" \
-        "$HERE"/Sources/*.swift
+        -o "$STAGE/arch/MoBox-$arch" \
+        "$HERE"/Sources/{App,Model,Views,EngineSession}.swift
 done
 
 lipo -create \
-    "$HERE/.build/MoBox-arm64" \
-    "$HERE/.build/MoBox-x86_64" \
+    "$STAGE/arch/MoBox-arm64" \
+    "$STAGE/arch/MoBox-x86_64" \
     -output "$APP/Contents/MacOS/MoBox"
 
 codesign --force --deep --sign - "$APP"
 lipo -info "$APP/Contents/MacOS/MoBox"
-echo "Built: $APP"
+codesign --verify --deep --strict "$APP"
+python3 - "$APP" "$DEST" <<'PYTHON'
+import ctypes, os, sys
+lib = ctypes.CDLL(None,use_errno=True)
+if lib.renamex_np(os.fsencode(sys.argv[1]),os.fsencode(sys.argv[2]),4) != 0:
+    n=ctypes.get_errno(); raise OSError(n,os.strerror(n))
+PYTHON
+echo "Built: $DEST"
